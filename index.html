@@ -1949,15 +1949,33 @@ function qcDoExport() {
  * ============================================================ */
 (function(){
   var css = [
-    /* 概览条行高调小 */
+    /* 需求5) 概览卡片【整体外框】高度调小：覆盖原始更具体的 32px 大数字 / 11px padding 等规则 */
+    '.detail-overview{gap:8px!important;margin-bottom:10px!important;}',
+    '.ov-box{padding:6px 9px!important;}',
+    '.ov-head{margin-bottom:3px!important;min-height:14px!important;}',
+    '.ov-toprow{margin-bottom:3px!important;min-height:14px!important;}',
     '.ov-rank{padding:3px 9px!important;margin-bottom:2px!important;}',
-    '.ov-metric{min-height:42px!important;padding:6px 10px!important;}',
-    '.ov-fcard{padding:5px 8px!important;margin-bottom:5px!important;}',
-    '.ov-fwhy{font-size:11.5px!important;line-height:1.35!important;margin-top:2px!important;}',
-    '.ov-empty{padding:4px 2px!important;}',
-    '.ov-cols{padding:3px 9px!important;margin-bottom:4px!important;}',
-    /* 人员管理行高调小 */
-    '.user-table td{padding:4px 10px!important;}',
+    '.ov-rank-list{justify-content:flex-start!important;}',
+    '.ov-fcard{padding:4px 7px!important;margin-bottom:3px!important;}',
+    '.ov-frow{padding:0!important;}',
+    '.ov-fwhy{font-size:11px!important;line-height:1.3!important;margin-top:2px!important;}',
+    '.ov-empty{padding:3px 2px!important;}',
+    '.ov-cols{padding:2px 9px!important;margin-bottom:2px!important;}',
+    '.ov-expand-bar{padding:3px 0 1px!important;}',
+    '.ov-metrics{gap:6px!important;}',
+    '.ov-metrics .ov-metric{padding:5px 8px!important;min-height:36px!important;}',
+    '.ov-metrics .ov-big{font-size:20px!important;}',
+    '.ov-metrics .ov-label{font-size:13px!important;}',
+    '.ov-sub{font-size:10.5px!important;margin-top:2px!important;}',
+    /* 需求1) 人员管理：列宽均匀分配 + 固定行高，文字不换行（角色/归属组等宽） */
+    '.user-table{table-layout:fixed;width:100%!important;}',
+    '.user-table th,.user-table td{white-space:nowrap!important;overflow:hidden!important;text-overflow:ellipsis!important;height:34px!important;padding:5px 10px!important;vertical-align:middle!important;}',
+    '.user-table th:nth-child(1){width:18%!important;}',
+    '.user-table th:nth-child(2){width:13%!important;}',
+    '.user-table th:nth-child(3){width:13%!important;}',
+    '.user-table th:nth-child(4){width:20%!important;}',
+    '.user-table th:nth-child(5){width:12%!important;}',
+    '.user-table th:nth-child(6){width:24%!important;}',
     '.perm-matrix th,.perm-matrix td{padding:5px 10px!important;}',
     /* 质检知识库：内容固定行高，点击展开/收起 */
     '.zc-kb-clip{max-height:54px;overflow:hidden;position:relative;cursor:pointer;line-height:1.5;}',
@@ -1966,15 +1984,23 @@ function qcDoExport() {
     '.zc-kb-clip.open:after{content:"点击收起";}',
     /* 回邮详情折叠 */
     '.zc-reply-head{padding:9px 0;font-weight:600;color:var(--primary);font-size:13px;border-top:1px dashed var(--gray-200);margin-top:8px;cursor:pointer;user-select:none;}',
-    /* 详情上一条/下一条 */
-    '.zc-detail-nav{display:flex;align-items:center;justify-content:center;gap:14px;padding:8px;margin-bottom:12px;background:var(--gray-50);border-radius:6px;}',
+    /* 需求2) 上一条/下一条放到弹窗最后（AI 模型重跑之后） */
+    '.zc-detail-nav{display:flex;align-items:center;justify-content:center;gap:14px;padding:10px 8px 4px;margin-top:12px;margin-bottom:0;background:linear-gradient(180deg,rgba(248,250,252,0),var(--gray-50));border-radius:6px;}',
     '.zc-detail-nav span{font-size:12px;color:var(--gray-500);}',
-    /* 管理员编辑区 */
+    /* 需求3) 管理员编辑区：结论框清晰易读易编辑 */
     '.zc-admin-edit{background:#fffbeb;border:1px solid #fde68a;border-radius:6px;padding:10px 12px;margin-top:10px;}',
     '.zc-admin-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px;}',
-    '.zc-admin-edit select{padding:3px 6px;border:1px solid var(--gray-300);border-radius:4px;font-size:12px;}',
-    '.zc-admin-edit textarea{width:100%;min-height:46px;padding:6px 8px;border:1px solid var(--gray-300);border-radius:5px;font-size:12px;line-height:1.6;resize:vertical;margin-top:4px;}',
-    '.zc-admin-hint{font-size:11px;color:#b45309;}'
+    '.zc-admin-edit select{padding:4px 8px;border:1px solid var(--gray-300);border-radius:4px;font-size:12px;}',
+    '.zc-conc-block{margin-bottom:10px;}',
+    '.zc-conc-label{display:block;font-weight:700;color:#1e293b;font-size:13px;margin-bottom:5px;}',
+    '.zc-conc-edit-area{background:#fff!important;border:1px solid var(--gray-200)!important;padding:12px 14px!important;}',
+    '.zc-conc-edit-area textarea{width:100%!important;box-sizing:border-box!important;min-height:86px!important;padding:9px 11px!important;border:1px solid #cbd5e1!important;border-radius:6px!important;font-size:13px!important;line-height:1.75!important;resize:vertical!important;margin-top:0!important;background:#fff!important;color:#334155!important;}',
+    '.zc-admin-hint{font-size:11px;color:#b45309;}',
+    /* 需求4) 质检明细分页栏 */
+    '.zc-pager{display:flex;align-items:center;justify-content:center;gap:10px;padding:10px 0 2px;font-size:12px;color:var(--gray-600);}',
+    '.zc-pager button{padding:4px 10px;border:1px solid var(--gray-300);background:#fff;border-radius:4px;cursor:pointer;font-size:12px;color:var(--gray-700);}',
+    '.zc-pager button:hover:not(:disabled){border-color:var(--primary);color:var(--primary);}',
+    '.zc-pager button:disabled{opacity:.45;cursor:not-allowed;}'
   ].join('\n');
   var st = document.createElement('style');
   st.id = 'zc20261129Style';
@@ -2054,7 +2080,7 @@ showDetail = function(index) {
   nav.innerHTML = '<button class="btn btn-outline btn-sm" onclick="zcDetailNav(-1)">← 上一条</button>'
     + '<span>' + (pos >= 0 ? (pos + 1) + ' / ' + order.length : '') + '</span>'
     + '<button class="btn btn-outline btn-sm" onclick="zcDetailNav(1)">下一条 →</button>';
-  body.insertBefore(nav, body.firstChild);
+  body.appendChild(nav);
 };
 function zcDetailNav(delta) {
   var order = window.__zcDetailOrder || [];
@@ -2084,9 +2110,12 @@ qcDetailAppealDecide = function(index, action, syncKb) {
 
 /* ---------- 3) 管理员编辑维度等级 / 综合判定结论 ---------- */
 function zcIsAdmin() {
-  return (typeof isAdminMode === 'function' && isAdminMode()) || !!(AUTH && AUTH.role === 'admin');
+  /* 需求3：只有真实管理员角色（AUTH.role === 'admin'）才有修改权限，预览态 admin-mode 不算 */
+  return !!(AUTH && AUTH.role === 'admin');
 }
 function zcAdminGradeOptions(dim) {
+  /* 需求3：平台禁忌是红线维度，等级固定为「通过 / 不达标（命中红线）」 */
+  if (dim === '平台禁忌') return ['通过', '不达标'];
   var grades = [];
   for (var i = 0; i < STANDARDS.length; i++) {
     for (var j = 0; j < STANDARDS[i].items.length; j++) {
@@ -2123,7 +2152,38 @@ function zcRefreshConclusionDraft(r) {
 }
 function zcDimGradeChange(index, d, newGrade) {
   var r = results[index]; if (!r) return;
+  if (!zcIsAdmin()) { showToast('仅管理员可修改', 'error'); return; }
   var dim = DIM_NAMES[d];
+  /* 需求3：平台禁忌可编辑。命中「不达标」= 红线整单0分；「通过」= 本维度 -1，不参与总分 */
+  if (dim === '平台禁忌') {
+    if (!r.details) r.details = {};
+    if (!r.details[dim]) r.details[dim] = {};
+    if (newGrade === '不达标') {
+      r.scores[dim] = 0;
+      r.details[dim].grade = '不达标';
+      r.details[dim].score = 0;
+      r.redlineViolation = true;
+    } else {
+      r.scores[dim] = -1;
+      r.details[dim].grade = '通过';
+      r.details[dim].score = -1;
+      r.redlineViolation = false;
+    }
+    var _pt = 0;
+    for (var _pk = 0; _pk < DIM_NAMES.length; _pk++) {
+      var _pd = DIM_NAMES[_pk];
+      if (_pd === '平台禁忌') continue;
+      if (r.scores[_pd] >= 0) _pt += r.scores[_pd];
+    }
+    if (!r.originalTotalScore) { r.originalTotalScore = r.totalScore; r.originalGrade = r.grade; }
+    r.totalScore = _pt;
+    r.grade = determineGrade(_pt);
+    r._zcManualLocked = true;
+    r.appealAdjusted = true;
+    zcRefreshConclusionDraft(r);
+    showDetail(index);
+    return;
+  }
   var sc = getStandardScore(dim, newGrade);
   r.scores[dim] = sc;
   if (!r.details) r.details = {};
@@ -2204,17 +2264,21 @@ function qcQualityResultHtml(r) {
   var html = '<div class="detail-section"><h4>各维度质检结果</h4><table class="score-detail-table"><thead><tr><th>维度</th><th>得分</th><th>等级</th></tr></thead><tbody>';
   for (var i = 0; i < DIM_NAMES.length; i++) {
     var dn = DIM_NAMES[i], score = r.scores[dn], det = r.details[dn] || {};
+    var isRedline = (dn === '平台禁忌');
     html += '<tr><td style="font-weight:600;">' + dn + '</td>';
-    if (score === -1) {
+    if (score === -1 && !isRedline) {
       html += '<td><span class="score-badge score-na">-</span></td><td>' + (r.aiFinalized && det.aiWhy ? '已核查' : '-') + '</td>';
     } else {
-      var gr = det.grade || '', cls = gr === '优秀' ? 'score-excellent' : (gr === '达标' ? 'score-pass' : 'score-fail');
-      html += '<td><span class="score-badge ' + cls + '">' + score + '</span></td>';
-      if (admin && dn !== '平台禁忌') {
+      var gr = det.grade || '';
+      var cls = isRedline ? (score === 0 ? 'score-fail' : 'score-na')
+                          : (gr === '优秀' ? 'score-excellent' : (gr === '达标' ? 'score-pass' : 'score-fail'));
+      html += '<td><span class="score-badge ' + cls + '">' + (isRedline && score === -1 ? '-' : score) + '</span></td>';
+      if (admin) {
+        var curG = isRedline ? (score === 0 ? '不达标' : '通过') : gr;
         var opts = zcAdminGradeOptions(dn);
         html += '<td><select onchange="zcDimGradeChange(' + index + ',' + i + ',this.value)">';
         for (var oi = 0; oi < opts.length; oi++) {
-          html += '<option value="' + escHtml(opts[oi]) + '"' + (opts[oi] === gr ? ' selected' : '') + '>' + escHtml(opts[oi]) + '</option>';
+          html += '<option value="' + escHtml(opts[oi]) + '"' + (opts[oi] === curG ? ' selected' : '') + '>' + escHtml(opts[oi]) + '</option>';
         }
         html += '</select></td>';
       } else {
@@ -2235,19 +2299,22 @@ function qcQualityResultHtml(r) {
   else if (r.aiCaseSummary && (r.aiCaseSummary.reply || r.aiCaseSummary.gradeWhy || r.aiCaseSummary.final)) _cc = r.aiCaseSummary;
   else if (typeof qcBuildCaseConclusion === 'function') { try { _cc = qcBuildCaseConclusion(r); } catch (e) { _cc = null; } }
   if (_cc && (_cc.reply || _cc.gradeWhy || _cc.final)) {
-    html += '<div style="margin-top:12px;padding:11px 13px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;font-size:12px;color:#334155;line-height:1.8;">'
-      + '<div style="font-weight:600;color:#1e293b;margin-bottom:6px;font-size:13px;">综合判定结论</div>';
+    html += '<div class="detail-section zc-conc-edit-area" style="margin-top:12px;">'
+      + '<div style="font-weight:700;color:#1e293b;margin-bottom:10px;font-size:14px;">综合判定结论</div>';
     if (admin) {
-      html += '<div style="margin-bottom:5px;"><b>回邮概况：</b><br><textarea id="zcConcReply" oninput="zcEditConc(\'reply\',this.value)">' + escHtml(_cc.reply || '') + '</textarea></div>'
-        + '<div style="margin-bottom:5px;"><b>为什么判「' + escHtml(r.grade || '') + '」：</b><br><textarea id="zcConcWhy" oninput="zcEditConc(\'gradeWhy\',this.value)">' + escHtml(_cc.gradeWhy || '') + '</textarea></div>'
-        + '<div><b>最终结论：</b><br><textarea id="zcConcFinal" oninput="zcEditConc(\'final\',this.value)">' + escHtml(_cc.final || '') + '</textarea></div>';
-      html += '<div class="zc-admin-edit"><div class="zc-admin-hint">修改上方维度等级会自动更新对应得分与总等级；确认保存后同步明细、数据看板，并把本案例写入质检知识库供后续质检参考。</div>'
+      html += '<div class="zc-conc-block"><label class="zc-conc-label">回邮概况</label>'
+        + '<textarea id="zcConcReply" oninput="zcEditConc(\'reply\',this.value)">' + escHtml(_cc.reply || '') + '</textarea></div>'
+        + '<div class="zc-conc-block"><label class="zc-conc-label">为什么判「' + escHtml(r.grade || '') + '」</label>'
+        + '<textarea id="zcConcWhy" oninput="zcEditConc(\'gradeWhy\',this.value)">' + escHtml(_cc.gradeWhy || '') + '</textarea></div>'
+        + '<div class="zc-conc-block"><label class="zc-conc-label">最终结论</label>'
+        + '<textarea id="zcConcFinal" oninput="zcEditConc(\'final\',this.value)">' + escHtml(_cc.final || '') + '</textarea></div>';
+      html += '<div class="zc-admin-edit"><div class="zc-admin-hint">修改上方维度等级（含平台禁忌）会自动更新对应得分与总等级；确认保存后同步明细、数据看板，并把本案例写入质检知识库供后续质检参考。</div>'
         + '<div class="zc-admin-bar"><button class="btn btn-primary btn-sm" id="zcApplyBtn" onclick="zcAdminApplyConclusion(' + index + ')">✓ 确认保存并应用结论</button>'
         + '<button class="btn btn-outline btn-sm" onclick="zcResetConclusion(' + index + ')">撤销本次修改</button></div></div>';
     } else {
-      if (_cc.reply) html += '<div style="margin-bottom:5px;"><b>回邮概况：</b>' + escHtml(_cc.reply) + '</div>';
-      if (_cc.gradeWhy) html += '<div style="margin-bottom:5px;"><b>为什么判「' + escHtml(r.grade || '') + '」：</b>' + escHtml(_cc.gradeWhy) + '</div>';
-      if (_cc.final) html += '<div><b>最终结论：</b>' + escHtml(_cc.final) + '</div>';
+      if (_cc.reply) html += '<div style="margin-bottom:8px;"><span style="font-weight:700;color:#1e293b;">回邮概况：</span>' + escHtml(_cc.reply) + '</div>';
+      if (_cc.gradeWhy) html += '<div style="margin-bottom:8px;"><span style="font-weight:700;color:#1e293b;">为什么判「' + escHtml(r.grade || '') + '」：</span>' + escHtml(_cc.gradeWhy) + '</div>';
+      if (_cc.final) html += '<div><span style="font-weight:700;color:#1e293b;">最终结论：</span>' + escHtml(_cc.final) + '</div>';
     }
     html += '</div>';
   }
@@ -2293,6 +2360,60 @@ function qcKbRowCells(item, query, editClass, opts) {
   return row;
 }
 function zcKbCellToggle(el) { el.classList.toggle('open'); }
+
+/* ---------- 5) 质检明细：每页 200 条分页（原函数全量渲染，此处做展示层分页） ---------- */
+var __zcDetailPage = 1;
+var ZC_DETAIL_PAGE_SIZE = 200;
+var __zcOrigRenderDetailTable = renderDetailTable;
+renderDetailTable = function() {
+  __zcOrigRenderDetailTable.apply(this, arguments);
+  __zcApplyDetailPaging();
+};
+function __zcApplyDetailPaging() {
+  var tbl = document.getElementById('detailTable');
+  if (!tbl || !tbl.tBodies || !tbl.tBodies[0]) return;
+  var tb = tbl.tBodies[0];
+  var dataRows = [];
+  for (var i = 0; i < tb.rows.length; i++) {
+    var tr = tb.rows[i];
+    if (tr.cells.length > 3) dataRows.push(tr);   // 排除「暂无数据」占位行
+  }
+  var total = dataRows.length;
+  var pages = Math.max(1, Math.ceil(total / ZC_DETAIL_PAGE_SIZE));
+  if (__zcDetailPage > pages) __zcDetailPage = pages;
+  if (__zcDetailPage < 1) __zcDetailPage = 1;
+  var start = (__zcDetailPage - 1) * ZC_DETAIL_PAGE_SIZE;
+  var end = Math.min(start + ZC_DETAIL_PAGE_SIZE, total);
+  for (var j = 0; j < dataRows.length; j++) {
+    dataRows[j].style.display = (j >= start && j < end) ? '' : 'none';
+  }
+  var card = tbl.closest ? tbl.closest('.card') : null;
+  if (!card) card = tbl.parentNode && tbl.parentNode.parentNode;
+  if (!card) return;
+  var bar = document.getElementById('zcDetailPager');
+  if (!bar) {
+    bar = document.createElement('div');
+    bar.id = 'zcDetailPager';
+    bar.className = 'zc-pager';
+    card.appendChild(bar);
+  }
+  var st = total ? (start + 1) : 0;
+  if (total > ZC_DETAIL_PAGE_SIZE) {
+    bar.innerHTML = '<button onclick="zcDetailPageGo(1)"' + (__zcDetailPage === 1 ? ' disabled' : '') + '>« 首页</button>'
+      + '<button onclick="zcDetailPageGo(' + (__zcDetailPage - 1) + ')"' + (__zcDetailPage === 1 ? ' disabled' : '') + '>‹ 上一页</button>'
+      + '<span>第 ' + __zcDetailPage + ' / ' + pages + ' 页 · 共 ' + total + ' 条（每页 ' + ZC_DETAIL_PAGE_SIZE + ' 条，当前 ' + st + '-' + end + '）</span>'
+      + '<button onclick="zcDetailPageGo(' + (__zcDetailPage + 1) + ')"' + (__zcDetailPage === pages ? ' disabled' : '') + '>下一页 ›</button>'
+      + '<button onclick="zcDetailPageGo(' + pages + ')"' + (__zcDetailPage === pages ? ' disabled' : '') + '>末页 »</button>';
+  } else {
+    bar.innerHTML = '<span>共 ' + total + ' 条（每页 ' + ZC_DETAIL_PAGE_SIZE + ' 条）</span>';
+  }
+}
+function zcDetailPageGo(p) {
+  __zcDetailPage = p;
+  __zcApplyDetailPaging();
+  var wrap = document.querySelector('#detailTable');
+  if (wrap && wrap.parentElement) wrap.parentElement.scrollTop = 0;
+}
 </script>
 
 </body>
