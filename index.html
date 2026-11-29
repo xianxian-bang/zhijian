@@ -1955,7 +1955,7 @@ function qcDoExport() {
     '.ov-head{margin-bottom:3px!important;min-height:14px!important;}',
     '.ov-toprow{margin-bottom:3px!important;min-height:14px!important;}',
     '.ov-rank{padding:3px 9px!important;margin-bottom:2px!important;}',
-    '.ov-rank-list{justify-content:flex-start!important;}',
+    '.ov-rank-list{justify-content:space-evenly!important;}',
     '.ov-fcard{padding:4px 7px!important;margin-bottom:3px!important;}',
     '.ov-frow{padding:0!important;}',
     '.ov-fwhy{font-size:11px!important;line-height:1.3!important;margin-top:2px!important;}',
@@ -1964,8 +1964,8 @@ function qcDoExport() {
     '.ov-expand-bar{padding:3px 0 1px!important;}',
     '.ov-metrics{gap:6px!important;}',
     '.ov-metrics .ov-metric{padding:5px 8px!important;min-height:36px!important;}',
-    '.ov-metrics .ov-big{font-size:20px!important;}',
-    '.ov-metrics .ov-label{font-size:13px!important;}',
+    '.ov-metrics .ov-big{font-size:30px!important;line-height:1.15!important;}',
+    '.ov-metrics .ov-label{font-size:15px!important;line-height:1.25!important;}',
     '.ov-sub{font-size:10.5px!important;margin-top:2px!important;}',
     /* 需求1) 人员管理：列宽均匀分配 + 固定行高，文字不换行（角色/归属组等宽） */
     '.user-table{table-layout:fixed;width:100%!important;}',
@@ -2000,7 +2000,28 @@ function qcDoExport() {
     '.zc-pager{display:flex;align-items:center;justify-content:center;gap:10px;padding:10px 0 2px;font-size:12px;color:var(--gray-600);}',
     '.zc-pager button{padding:4px 10px;border:1px solid var(--gray-300);background:#fff;border-radius:4px;cursor:pointer;font-size:12px;color:var(--gray-700);}',
     '.zc-pager button:hover:not(:disabled){border-color:var(--primary);color:var(--primary);}',
-    '.zc-pager button:disabled{opacity:.45;cursor:not-allowed;}'
+    '.zc-pager button:disabled{opacity:.45;cursor:not-allowed;}',
+    /* 20261129c-3) 表头固定：让各表格容器成为滚动容器并吸顶表头 */
+    /* 3a) 明细表：容器已有 max-height:600px overflow-y:auto，强化表头吸顶 */
+    '#detailTable thead th{position:sticky!important;top:0!important;z-index:6!important;background:var(--gray-50)!important;box-shadow:inset 0 -2px 0 var(--gray-200);}',
+    /* 3b) 数据看板：组别统计/质检汇总报表/客户情绪统计 三个表 */
+    '#groupStatsWrap,#summaryTableWrap,#emotionStatWrap{max-height:420px!important;overflow-y:auto!important;overflow-x:auto!important;}',
+    '#groupStatsWrap thead th,#summaryTableWrap thead th,#emotionStatWrap thead th{position:sticky!important;top:0!important;z-index:6!important;background:var(--gray-50)!important;box-shadow:inset 0 -2px 0 var(--gray-200);}',
+    /* 3c) 质检标准：分类表头固定（表格放滚动容器） */
+    '#standardTableWrap,#gradeRulesWrap{max-height:520px!important;overflow-y:auto!important;overflow-x:auto!important;}',
+    '#standardTableWrap thead th,#gradeRulesWrap thead th{position:sticky!important;top:0!important;z-index:6!important;background:var(--primary-bg)!important;box-shadow:inset 0 -2px 0 var(--gray-200);}',
+    /* 3d) 质检知识库：案例矩阵 + 知识库两表 */
+    '#caseLibraryWrap,#knowledgeLibraryWrap{max-height:560px!important;overflow-y:auto!important;overflow-x:auto!important;}',
+    '#caseLibraryWrap thead th,#knowledgeLibraryWrap thead th{position:sticky!important;top:0!important;z-index:6!important;background:var(--primary-bg)!important;box-shadow:inset 0 -2px 0 var(--gray-200);}',
+    /* 3e) 人员管理 */
+    '#usersTableWrap{max-height:520px!important;overflow-y:auto!important;overflow-x:auto!important;}',
+    '#usersTableWrap thead th{position:sticky!important;top:0!important;z-index:6!important;background:var(--primary-bg)!important;box-shadow:inset 0 -2px 0 var(--gray-200);}',
+    /* 4) 平台禁忌改判理由输入样式 */
+    '.zc-redline-reason{margin:10px 0;padding:10px 12px;background:#fff7ed;border:1px solid #fed7aa;border-radius:6px;}',
+    '.zc-redline-reason label{display:block;font-weight:700;color:#9a3412;font-size:13px;margin-bottom:6px;}',
+    '.zc-redline-reason input[type=text]{width:100%!important;box-sizing:border-box!important;padding:8px 10px!important;border:1px solid #fdba74!important;border-radius:5px!important;font-size:13px!important;background:#fff!important;color:#334155!important;}',
+    '.zc-redline-reason .zc-rl-hint{font-size:11px;color:#b45309;margin-top:5px;line-height:1.5;}',
+    '.zc-rl-log{margin-top:6px;padding:6px 9px;background:#fef2f2;border:1px solid #fecaca;border-radius:5px;font-size:12px;color:#991b1b;line-height:1.6;}'
   ].join('\n');
   var st = document.createElement('style');
   st.id = 'zc20261129Style';
@@ -2156,32 +2177,59 @@ function zcDimGradeChange(index, d, newGrade) {
   var dim = DIM_NAMES[d];
   /* 需求3：平台禁忌可编辑。命中「不达标」= 红线整单0分；「通过」= 本维度 -1，不参与总分 */
   if (dim === '平台禁忌') {
+    /* 20261129c-4) 平台禁忌改判必须写明理由；不达标=整单0分；达标=恢复其他维度正常评分 */
+    var _curG = (r.scores[dim] === 0) ? '不达标' : '通过';
+    if (newGrade === _curG) return; /* 未改变，忽略 */
+    var _reason = (document.getElementById('zcRedlineReason') || {}).value || '';
+    _reason = String(_reason).trim();
+    if (!_reason) { showToast('修改平台禁忌必须写明理由，请在下方输入框填写后再选择', 'error'); showDetail(index); return; }
     if (!r.details) r.details = {};
     if (!r.details[dim]) r.details[dim] = {};
+    /* 记录改判前快照（仅在首次改判时保存，供「达标恢复」用） */
+    if (!r._zcRedlineBackup) {
+      r._zcRedlineBackup = { scores: {}, details: {}, totalScore: r.totalScore, grade: r.grade, redlineViolation: r.redlineViolation };
+      for (var _bk = 0; _bk < DIM_NAMES.length; _bk++) {
+        var _bd = DIM_NAMES[_bk];
+        r._zcRedlineBackup.scores[_bd] = r.scores[_bd];
+        r._zcRedlineBackup.details[_bd] = JSON.parse(JSON.stringify(r.details[_bd] || {}));
+      }
+    }
+    var _bk2 = r._zcRedlineBackup;
     if (newGrade === '不达标') {
+      /* 命中红线：整单 0 分、等级不达标 */
       r.scores[dim] = 0;
       r.details[dim].grade = '不达标';
       r.details[dim].score = 0;
       r.redlineViolation = true;
+      r.totalScore = 0;
+      r.grade = '不达标';
     } else {
+      /* 达标：恢复改判前各维度分数，平台禁忌记 -1（不参与总分） */
+      for (var _rk in _bk2.scores) if (Object.prototype.hasOwnProperty.call(_bk2.scores, _rk)) r.scores[_rk] = _bk2.scores[_rk];
+      for (var _rk2 in _bk2.details) if (Object.prototype.hasOwnProperty.call(_bk2.details, _rk2)) r.details[_rk2] = JSON.parse(JSON.stringify(_bk2.details[_rk2]));
       r.scores[dim] = -1;
+      if (!r.details[dim]) r.details[dim] = {};
       r.details[dim].grade = '通过';
       r.details[dim].score = -1;
-      r.redlineViolation = false;
+      r.redlineViolation = _bk2.redlineViolation ? false : false;
+      r.totalScore = _bk2.totalScore;
+      r.grade = _bk2.grade;
+      /* 若备份本身总分是红线0分，则重算非红线维度之和恢复正常评分 */
+      if (r.totalScore === 0 || r.totalScore === undefined) {
+        var _nt = 0;
+        for (var _ni = 0; _ni < DIM_NAMES.length; _ni++) { var _nd = DIM_NAMES[_ni]; if (_nd === '平台禁忌') continue; if (r.scores[_nd] >= 0) _nt += r.scores[_nd]; }
+        r.totalScore = _nt;
+        r.grade = determineGrade(_nt);
+      }
     }
-    var _pt = 0;
-    for (var _pk = 0; _pk < DIM_NAMES.length; _pk++) {
-      var _pd = DIM_NAMES[_pk];
-      if (_pd === '平台禁忌') continue;
-      if (r.scores[_pd] >= 0) _pt += r.scores[_pd];
-    }
-    if (!r.originalTotalScore) { r.originalTotalScore = r.totalScore; r.originalGrade = r.grade; }
-    r.totalScore = _pt;
-    r.grade = determineGrade(_pt);
+    /* 记录改判理由（含时间/操作人） */
+    if (!r._zcRedlineReasons) r._zcRedlineReasons = [];
+    r._zcRedlineReasons.push({ grade: newGrade, reason: _reason, by: (AUTH && AUTH.name) || '管理员', at: new Date().toISOString() });
     r._zcManualLocked = true;
     r.appealAdjusted = true;
     zcRefreshConclusionDraft(r);
     showDetail(index);
+    showToast(newGrade === '不达标' ? '已命中平台禁忌红线：整单按 0 分处理' : '已恢复：其他维度恢复正常评分', 'success');
     return;
   }
   var sc = getStandardScore(dim, newGrade);
@@ -2308,6 +2356,17 @@ function qcQualityResultHtml(r) {
         + '<textarea id="zcConcWhy" oninput="zcEditConc(\'gradeWhy\',this.value)">' + escHtml(_cc.gradeWhy || '') + '</textarea></div>'
         + '<div class="zc-conc-block"><label class="zc-conc-label">最终结论</label>'
         + '<textarea id="zcConcFinal" oninput="zcEditConc(\'final\',this.value)">' + escHtml(_cc.final || '') + '</textarea></div>';
+      /* 20261129c-4) 平台禁忌改判理由输入（管理员可见） */
+      html += '<div class="zc-redline-reason"><label>平台禁忌改判理由（必填）</label>'
+        + '<input type="text" id="zcRedlineReason" placeholder="修改「平台禁忌」等级前请写明理由，例如：核实买家投诉属平台禁售商品">'
+        + '<div class="zc-rl-hint">选择「不达标」将命中红线、整单计 0 分；选择「通过」则恢复其他维度正常评分。每次改判都会记录理由与时间。</div>';
+      if (r._zcRedlineReasons && r._zcRedlineReasons.length) {
+        for (var _rli = r._zcRedlineReasons.length - 1; _rli >= 0; _rli--) {
+          var _rl = r._zcRedlineReasons[_rli];
+          html += '<div class="zc-rl-log">[' + escHtml(_rl.at || '') + '] ' + escHtml(_rl.by || '') + ' 改为「' + escHtml(_rl.grade || '') + '」：' + escHtml(_rl.reason || '') + '</div>';
+        }
+      }
+      html += '</div>';
       html += '<div class="zc-admin-edit"><div class="zc-admin-hint">修改上方维度等级（含平台禁忌）会自动更新对应得分与总等级；确认保存后同步明细、数据看板，并把本案例写入质检知识库供后续质检参考。</div>'
         + '<div class="zc-admin-bar"><button class="btn btn-primary btn-sm" id="zcApplyBtn" onclick="zcAdminApplyConclusion(' + index + ')">✓ 确认保存并应用结论</button>'
         + '<button class="btn btn-outline btn-sm" onclick="zcResetConclusion(' + index + ')">撤销本次修改</button></div></div>';
