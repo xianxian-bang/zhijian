@@ -2288,7 +2288,17 @@ function zcAdminGradeOptions(dim) {
 var __zcOrigApplyAppeal = applyAppealApprovedGrade;
 applyAppealApprovedGrade = function(result) {
   if (result && result._zcManualLocked) return result;
-  return __zcOrigApplyAppeal.apply(this, arguments);
+  var _out = __zcOrigApplyAppeal.apply(this, arguments);
+  /* 20261130j) 申诉通过改维度分数/等级，但 aiMail 仍是改判前的依据：
+     作废这些维度的旧依据，回邮问题/优秀标记随新结论重算，无法定位则自动取消该维度标记。 */
+  try {
+    var _appr = (result && result.appealApprovedModules) || [];
+    for (var _ai = 0; _ai < _appr.length; _ai++) {
+      var _ad = result.details && result.details[_appr[_ai]];
+      if (_ad) { delete _ad.aiMail; _ad._zcMailInvalid = true; }
+    }
+  } catch (e) {}
+  return _out;
 };
 function zcRefreshConclusionDraft(r) {
   var d = r._zcConclusionDraft;
@@ -2396,6 +2406,9 @@ function zcDimGradeChangeApply(index, d, newGrade) {
     r._zcRedlineReasons.push({ grade: newGrade, reason: _reason, by: (AUTH && AUTH.name) || '管理员', at: new Date().toISOString() });
     r._zcManualLocked = true;
     r.appealAdjusted = true;
+    /* 20261130j) 改判后旧 aiMail 属于改判前的结论：作废该维度依据，
+       回邮下方的问题/优秀标记随新结论重算；无新依据时该维度标记自动取消，不残留旧结论的标记。 */
+    try { if (r.details && r.details[dim]) { delete r.details[dim].aiMail; r.details[dim]._zcMailInvalid = true; } } catch (e) {}
     zcRefreshConclusionDraft(r);
     showDetail(index);
     showToast(newGrade === '不达标' ? '已命中平台禁忌红线：整单按 0 分处理' : '已恢复：其他维度恢复正常评分', 'success');
@@ -2418,6 +2431,8 @@ function zcDimGradeChangeApply(index, d, newGrade) {
   r.grade = determineGrade(total);
   r._zcManualLocked = true;
   r.appealAdjusted = true;
+  /* 20261130j) 同红线分支：人工改判维度后旧 aiMail 作废，标记随新结论重算/自动取消 */
+  try { if (r.details && r.details[dim]) { delete r.details[dim].aiMail; r.details[dim]._zcMailInvalid = true; } } catch (e) {}
   zcRefreshConclusionDraft(r);
   showDetail(index);
 }
@@ -3818,12 +3833,12 @@ if (typeof window._qcAiBulkCheckpoint === 'function') {
       qc_ai_recent_batches_v1 仅留 5 个（与 app.js 一致）、qc_ai_recent_batches 的旧批次角标文本不进云端、
       qc_nonadmin_pending_snap_v1 上传成功后已删（此处兜底清 7 天前的孤儿快照）、
       qc_withdraw_tomb_v1 撤回墓碑保留 60 天（超过后云端早已有新状态，墓碑无意义）。
-   ② 云端：qc_appeal_audit.events 只保留最近 180 天；每次清理最多写一次，且只有真的删掉事件才写，
+   ② 云端：qc_appeal_audit.events 只保留最近 2 天；每次清理最多写一次，且只有真的删掉事件才写，
       没有冗余就零请求。审计事件保留最旧一条的完整申诉快照用于兜底恢复。
    ③ 触发：每日 9 点同步成功后调一次；即时同步账号（李鲜）在页面加载后延迟调一次。 */
 (function () {
   var DAY_KEY = 'qc_autoclean_v1', AUDIT_KEY = 'qc_appeal_audit';
-  var AUDIT_KEEP_DAYS = 180, TOMB_KEEP_DAYS = 60, RUN_DELAY = 12000;
+  var AUDIT_KEEP_DAYS = 2, TOMB_KEEP_DAYS = 60, RUN_DELAY = 12000;
   function today() {
     var d = new Date();
     return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2);
@@ -3904,6 +3919,24 @@ if (typeof window._qcAiBulkCheckpoint === 'function') {
   else schedule();
 })();
 
+/* ---------- 20261130i) 知识补全自动重检阻断 ----------
+   口径（只写注释，界面不显示说明）：app.js:11439 在 importAllData 里
+   `var kbBackfilled = ensureKnowledgeRequirements(); if (kbBackfilled>0 && rawData.length>0){ showToast(...); runQualityCheck(); return; }`
+   会在每次加载页面、只要知识库有字段被自动补全就把已判分的全部单重跑一遍。
+   按用户要求「已判分的不要自动跑全检，补全的判分依据下一次检才生效」：
+   保留原函数补全副作用（keywords/core/aux/dimensions 照常写回 KNOWLEDGE_BASE），
+   只把对外返回值置 0，让 11439 的自动重跑条件不成立；补全结果留在知识库，
+   下一次真实质检（手动重跑 / 新数据导入）自然按新依据判。
+   不影响 11440+ 的标准/逻辑升级迁移（那是标准变更，与知识补全无关，保留原逻辑）。 */
+(function () {
+  var _origEnsureKb = window.ensureKnowledgeRequirements;
+  if (typeof _origEnsureKb !== 'function') return;
+  window.ensureKnowledgeRequirements = function () {
+    try { _origEnsureKb.apply(this, arguments); } catch (e) {}
+    return 0;
+  };
+})();
+
 /* ---------- 20261130h) 上传瘦身：云端 results 不再重复存一份回邮 ----------
    根因：cloudStatePayload() 已生成无 reply 的 slim results，但 cloudSaveState 在编码前
    把 reply 写回同一批对象（app.js:1061-1065 的 r 就是 payloadObj.results 里的对象），
@@ -3981,6 +4014,9 @@ if (typeof window._qcAiBulkCheckpoint === 'function') {
         for (i = 0; i < DIM_NAMES.length; i++) {
           var dn = DIM_NAMES[i]; if (dn === '平台禁忌') continue;
           var det = r.details[dn] || {};
+          /* 20261130j) 该维度结论被人工改判过、旧 aiMail 已作废：不再用旧 issues/aiMail
+             猜邮件，避免回邮标记停留在改判前的依据上——该维度标记自动取消，其余照常。 */
+          if (det._zcMailInvalid) continue;
           if (det.grade !== want) continue;
           var lo = null;
           try { lo = getAiLocatedEmail(reply, det.aiMail, !!r.amazonIncluded); } catch (e) {}
