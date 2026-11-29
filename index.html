@@ -2030,7 +2030,11 @@ function qcDoExport() {
     '.tab-content .filter-bar{position:sticky!important;z-index:110!important;background:#fff!important;border-radius:0 0 var(--radius) var(--radius);box-shadow:0 2px 6px rgba(0,0,0,.06);}',
     /* 20261129d-3) 质检知识库双表表头齐平：两卡 header 统一高度 */
     '.knowledge-grid .card-header{min-height:92px!important;align-items:center!important;}',
-    '.knowledge-grid .card-header>div{flex:1;min-width:0;}'
+    '.knowledge-grid .card-header>div{flex:1;min-width:0;}',
+    /* 20261129e-1) 知识库双表表头齐平：两个 thead 行高统一、文字单行不换行（右侧多勾选列导致原本 99px vs 158px） */
+    '#caseLibraryWrap thead th,#knowledgeLibraryWrap thead th{height:42px!important;min-height:42px!important;max-height:42px!important;white-space:nowrap!important;overflow:hidden!important;text-overflow:ellipsis!important;vertical-align:middle!important;line-height:1.3!important;padding:6px 10px!important;box-sizing:border-box!important;}',
+    /* 20261129e-3) 提交状态提示：动画更快、字号更大、停留更久 */
+    '.toast{transition:opacity .15s ease,transform .15s ease!important;font-size:15px!important;line-height:1.5!important;max-width:min(560px,90vw)!important;box-shadow:0 8px 24px rgba(0,0,0,.18)!important;}'
   ].join('\n');
   var st = document.createElement('style');
   st.id = 'zc20261129Style';
@@ -2123,19 +2127,111 @@ function zcDetailNav(delta) {
 }
 
 /* ---------- 2c) 申诉：提交中提示 + 审核后自动关闭 ---------- */
+/* 20261129e-3) 覆盖 showToast：进行中提示持续显示到被结果替换，结果提示停留 6 秒，动画更快 */
+var __zcOrigToast = showToast;
+showToast = function(msg, type) {
+  var toast = document.getElementById('toast');
+  if (!toast) { try { return __zcOrigToast.apply(this, arguments); } catch (e) { return; } }
+  if (toast._zcTimer) { clearTimeout(toast._zcTimer); toast._zcTimer = null; }
+  toast.textContent = msg;
+  toast.className = 'toast ' + (type || 'info') + ' show';
+  var pending = /正在|请稍候|处理中|同步/.test(String(msg));
+  toast._zcTimer = setTimeout(function(){ toast.classList.remove('show'); toast._zcTimer = null; }, pending ? 20000 : 6000);
+};
 var __zcOrigSubmitAppeal = qcDetailAppealSubmit;
 qcDetailAppealSubmit = function(index) {
   showToast('正在提交申诉并同步云端，请稍候…', 'info');
   return __zcOrigSubmitAppeal.apply(this, arguments);
 };
-var __zcOrigDecide = qcDetailAppealDecide;
-qcDetailAppealDecide = function(index, action, syncKb) {
-  var p;
-  try { p = __zcOrigDecide.apply(this, arguments); } catch (e) { try { closeRecordModal(); } catch (e2) {} throw e; }
+
+/* 20261129e-2) 拒绝申诉：必须先填理由（必填），确认后才执行 */
+function zcAppealRejectAsk(index) {
+  if (!AUTH || AUTH.role !== 'admin') { showToast('只有管理员可以同意或拒绝申诉', 'error'); return; }
+  var r = results[index]; if (!r) return;
+  normalizeResultAppeal(r);
+  if (r.appeal.status !== '待审核') { showToast('只有「待审核」状态可以处理', 'error'); return; }
+  var dlg = document.getElementById('zcAppealRejectDialog');
+  if (!dlg) {
+    dlg = document.createElement('div');
+    dlg.id = 'zcAppealRejectDialog';
+    dlg.style.cssText = 'display:none;position:fixed;inset:0;z-index:1600;background:rgba(0,0,0,.35);align-items:center;justify-content:center;';
+    dlg.innerHTML = '<div style="background:#fff;border-radius:10px;padding:20px 22px;width:470px;max-width:92vw;box-shadow:0 16px 48px rgba(0,0,0,.25);font-size:13px;color:#334155;">'
+      + '<div style="font-size:15px;font-weight:700;color:#b91c1c;margin-bottom:10px;">拒绝申诉</div>'
+      + '<div style="line-height:1.8;margin-bottom:12px;">拒绝后原质检结果保持不变。请写明拒绝理由，便于留痕追溯。</div>'
+      + '<textarea id="zcAppealRejectReason" rows="4" placeholder="请输入拒绝理由（必填），例如：已复核回邮，申诉所述情况不成立" style="width:100%;box-sizing:border-box;padding:9px 11px;border:1px solid var(--gray-300);border-radius:6px;font-size:13px;line-height:1.6;resize:vertical;"></textarea>'
+      + '<div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px;">'
+      + '<button class="btn btn-outline btn-sm" onclick="document.getElementById(\'zcAppealRejectDialog\').style.display=\'none\'">取消</button>'
+      + '<button class="btn btn-danger btn-sm" id="zcAppealRejectOk">确认拒绝</button></div></div>';
+    document.body.appendChild(dlg);
+  }
+  var ta = document.getElementById('zcAppealRejectReason');
+  if (ta) ta.value = '';
+  var ok = document.getElementById('zcAppealRejectOk');
+  ok.onclick = function() {
+    var reason = ((document.getElementById('zcAppealRejectReason') || {}).value || '').trim();
+    if (!reason) { showToast('请填写拒绝理由后再确认', 'error'); return; }
+    dlg.style.display = 'none';
+    qcDetailAppealDecide(index, 'reject', false, reason);
+  };
+  dlg.style.display = 'flex';
+}
+
+/* 覆盖申诉面板渲染：把「拒绝」按钮改走理由弹窗 */
+var __zcOrigRenderAppeal = qcDetailAppealRender;
+qcDetailAppealRender = function(index) {
+  __zcOrigRenderAppeal.apply(this, arguments);
+  var panel = document.getElementById('detailAppealPanel');
+  if (!panel) return;
+  var html = panel.innerHTML;
+  var oldOn = 'qcDetailAppealDecide(' + index + ",'reject')";
+  var newOn = 'zcAppealRejectAsk(' + index + ')';
+  if (html.indexOf(oldOn) >= 0) { panel.innerHTML = html.split(oldOn).join(newOn); }
+};
+
+/* 完整重定义 decide：支持自定义理由 + 提交中提示 + 结束后自动关闭弹窗 */
+qcDetailAppealDecide = function(index, action, syncKb, customReason) {
+  if (!AUTH || AUTH.role !== 'admin') { showToast('只有管理员可以同意或拒绝申诉', 'error'); return; }
+  var r = results[index];
+  if (!r) return;
+  normalizeResultAppeal(r);
+  if (r.appeal.status !== '待审核') { showToast('只有「待审核」状态可以处理', 'error'); return; }
+  var beforeTotal = Number(r.totalScore);
+  if (isNaN(beforeTotal)) beforeTotal = 0;
+  var reason = (action === 'approve') ? '管理员同意申诉' : (customReason || '管理员拒绝申诉');
+  var rv = (AUTH && AUTH.name) ? (AUTH.name + '（管理员）') : '管理员';
+  r.appeal.reviewer = rv;
+  r.appeal.reviewedAt = new Date().toISOString();
+  r.appeal.reviewReason = reason;
+  r.appeal.modules = r.appeal.modules.length ? r.appeal.modules : getAppealModules(r);
+  for (var i = 0; i < r.appeal.modules.length; i++) {
+    var dim = r.appeal.modules[i];
+    r.appeal.moduleDecisions[dim] = action === 'approve' ? '通过' : '被拒';
+    r.appeal.moduleReviewReasons[dim] = reason;
+  }
+  updateAppealStatusFromModules(r);
+  if (action === 'approve') applyAppealApprovedGrade(r);
+  if (r.appealAdjusted) {
+    r.appeal.status = Number(r.totalScore) > beforeTotal ? '申诉通过' : '申诉被拒';
+  } else {
+    r.appeal.status = '申诉被拒';
+  }
+  if (action === 'approve' && syncKb && (r.appeal.status === '申诉通过' || r.appeal.status === '部分通过')) {
+    try { addAppealReferenceKnowledge(r); } catch (e) {}
+  }
+  renderDetailTable();
+  try { if (typeof qcSyncDashboard === 'function') qcSyncDashboard(); else renderDashboard(); } catch (e) { try { renderDashboard(); } catch (e2) {} }
+  saveDataToUrl();
+  try { qcAuditAppend(r, action); } catch (e) {}
+  showToast('正在同步审核结果到云端，请稍候…', 'info');
   function _close(){ try { closeRecordModal(); } catch (e) {} }
-  if (p && typeof p.then === 'function') return p.then(function(v){ _close(); return v; });
-  _close();
-  return p;
+  return cloudSaveState().then(function() {
+    showToast(action === 'approve' ? ('已同意申诉：总分 ' + beforeTotal + ' → ' + r.totalScore + '（' + r.grade + '）') : ('已拒绝申诉：' + reason), 'success');
+    _close();
+    qcDetailAppealRender(index);
+  }).catch(function(err) {
+    showToast((err && err.message) || '申诉处理失败，请重试', 'error');
+    _close();
+  });
 };
 
 /* ---------- 3) 管理员编辑维度等级 / 综合判定结论 ---------- */
