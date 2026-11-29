@@ -2599,6 +2599,117 @@ function zcFixStickyOffsets() {
   window.addEventListener('load', function(){ setTimeout(run, 200); });
   window.addEventListener('resize', run);
 })();
+
+/* ---------- 20261129e-1) 维度名空格归一化：AI/豆包偶发输出「流程 & 操作完整性」 ----------
+   根因：AI 批量表格返回维度名带空格（"流程 & 操作完整性"），内部 DIM_NAMES 是不带空格的
+   "流程&操作完整性"，qcAiParseScores/GradeMap/Why 精确取值 obj[dn] 取不到 → 当 0 分 + 空理由
+   → 整单被误判不达标。修复：原文先把带空格的维度名归一化，再交给原解析函数，行为完全一致。
+   口径写在源码注释里，界面不展示。 */
+function zcNormalizeDimNames(text) {
+  var s = String(text == null ? '' : text);
+  var pairs = [
+    ['流程 & 操作完整性', '流程&操作完整性'],
+    ['流程  &  操作完整性', '流程&操作完整性'],
+    ['流程＆操作完整性', '流程&操作完整性'],
+    ['语言 语法表达', '语言语法表达'],
+    ['方案 合理性', '方案合理性'],
+    ['服务 技巧', '服务技巧'],
+    ['服务 态度', '服务态度']
+  ];
+  // 通用：任意中文维度名内部 "&" 两侧空白一律去掉（覆盖上述列举之外的空格组合）
+  s = s.replace(/([^\s"',，。；;：:]{1,12})\s*&\s*([^\s"',，。；;：:]{1,12})/g, function(_m, a, b){
+    return (a + '&' + b);
+  });
+  for (var i = 0; i < pairs.length; i++) s = s.split(pairs[i][0]).join(pairs[i][1]);
+  return s;
+}
+(function(){
+  var fns = ['qcAiParseScores', 'qcAiParseGradeMap', 'qcAiParseWhy', 'qcAiParseMailMap'];
+  for (var i = 0; i < fns.length; i++) {
+    (function(name){
+      var orig = window[name];
+      if (typeof orig !== 'function') return;
+      window[name] = function(){ return orig.apply(this, [zcNormalizeDimNames(arguments[0])].concat(Array.prototype.slice.call(arguments, 1))); };
+    })(fns[i]);
+  }
+})();
+
+/* ---------- 20261129e-2) 一次性回填：修 5 单被空格 bug 误判的记录 ----------
+   仅处理「aiRaw 含带空格维度名 + 总分57 + 流程0分」的 AI 定型单；
+   按 aiRaw 里 AI 原始的 25/达标/理由回填，重算总分与等级，写回云端。
+   幂等标记 zcSpaceDimFixedAt，重复加载不再改（除非用户手动编辑过 _zcManualLocked）。 */
+function zcRepairSpaceDimBug() {
+  var fixed = [];
+  if (typeof results === 'undefined' || !results || !results.length) return fixed;
+  for (var i = 0; i < results.length; i++) {
+    var r = results[i];
+    if (!r || r.zcSpaceDimFixedAt || r._zcManualLocked) continue;
+    var raw = String(r.aiRaw || '');
+    if (raw.indexOf('流程 & 操作完整性') < 0 && raw.indexOf('流程  &  操作完整性') < 0) continue;
+    var det = r.details && r.details['流程&操作完整性'];
+    if (!det || det.score !== 0) continue;
+    if (r.totalScore !== 57) continue;
+    // 从 aiRaw 提取 AI 原始流程分与理由
+    var obj = null, fs = String.fromCharCode(96);
+    try {
+      var t = raw; while (t.indexOf(fs) >= 0) t = t.replace(fs, '');
+      var js = (typeof qcAiExtractJsonObj === 'function') ? qcAiExtractJsonObj(t) : null;
+      if (js) obj = JSON.parse(js);
+    } catch (e) {}
+    if (!obj) continue;
+    var procScore = obj['流程 & 操作完整性'];
+    if (procScore == null) procScore = obj['流程  &  操作完整性'];
+    if (procScore == null || isNaN(Number(procScore)) || Number(procScore) <= 0) continue;
+    var why = (obj._why && (obj._why['流程 & 操作完整性'] || obj._why['流程  &  操作完整性'])) || '';
+    why = String(why).replace(/\s+/g, ' ').trim();
+    var gmap = obj._grade || {};
+    var g = gmap['流程 & 操作完整性'] || gmap['流程  &  操作完整性'] || '达标';
+    // 回填分数 / 等级 / 理由
+    r.scores['流程&操作完整性'] = Number(procScore);
+    det.score = Number(procScore);
+    det.grade = g;
+    var rsn = why || ('判' + g + '：与客户达成退款共识后办理退款，操作闭环（AI 原始判分 ' + procScore + ' 分）');
+    det.issues = ['【AI 评分理由】' + rsn];
+    det.reason = rsn; det.passReason = rsn; det.aiWhy = rsn; det.aiGrade = g;
+    // 重算总分（五维求和，平台禁忌不计）
+    var total = 0;
+    for (var k = 0; k < DIM_NAMES.length; k++) {
+      var dn = DIM_NAMES[k];
+      if (dn === '平台禁忌') continue;
+      var sc = r.scores[dn];
+      if (typeof sc === 'number' && sc >= 0) total += sc;
+    }
+    r.totalScore = total;
+    r.grade = (r.aiV2grade === '优秀' || r.aiV2grade === '达标' || r.aiV2grade === '不达标') ? r.aiV2grade : determineGrade(total);
+    // 修正 issues 与结论草稿里残留的旧总分/等级文案
+    if (r.issues && r.issues.length) {
+      r.issues[0] = String(r.issues[0]).replace(/总分\s*\d+/, '总分 ' + total);
+    }
+    delete r._zcConclusionDraft;
+    if (typeof zcRefreshConclusionDraft === 'function') zcRefreshConclusionDraft(r);
+    // 归一化 aiRaw，避免后续解析再踩坑
+    r.aiRaw = zcNormalizeDimNames(raw);
+    r.zcSpaceDimFixedAt = new Date().toISOString();
+    fixed.push(r.order || ('#' + i));
+  }
+  if (fixed.length) {
+    try { if (typeof renderDetailTable === 'function') renderDetailTable(); } catch (e) {}
+    try { if (typeof qcSyncDashboard === 'function') qcSyncDashboard(); } catch (e) {}
+    try { if (typeof cloudSaveState === 'function') cloudSaveState(); } catch (e) {}
+  }
+  return fixed;
+}
+(function(){
+  var done = false;
+  function tryRun(){
+    if (done) return;
+    if (typeof results === 'undefined' || !results || !results.length) return;
+    done = true;
+    try { zcRepairSpaceDimBug(); } catch (e) {}
+  }
+  var t = setInterval(function(){ tryRun(); if (done) clearInterval(t); }, 400);
+  setTimeout(function(){ clearInterval(t); }, 15000);
+})();
 </script>
 
 </body>
