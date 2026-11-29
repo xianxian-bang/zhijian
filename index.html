@@ -1806,21 +1806,7 @@ function showDetail(index) {
       + (r.aiPending ? ' <button class="btn btn-outline btn-sm" onclick="qcDoubaoOpen(' + index + ')" title="免费模型判分失败时用">🟡 豆包兜底</button>' : '')
       + ' <span id="qcAiRerunStatus" style="font-size:12px;color:var(--gray-500);"></span></div>';
   }
-  /* 20261129f：外部 AI 复核（DeepSeek / 豆包）——不需要 API Key，复制本单资料→外部重检→粘贴回填。
-     与内置盲审共用同一套 qcAiCollectContext + qcAiBuildMessages 判定依据，保证口径一致。 */
-  if (typeof zcIsAdmin === 'function' && zcIsAdmin()) {
-    html += '<div class="detail-section" id="zcExternalAiBox"><h4>外部 AI 复核（DeepSeek / 豆包）</h4>'
-      + '<div style="font-size:12px;color:var(--gray-600);line-height:1.7;margin-bottom:8px;">复制本单<b>全部资料</b>（质检标准、等级规则、档位清单、禁忌词库、适用 SOP 清单、完整回邮原文）→ 粘贴到 DeepSeek / 豆包让它按同一套标准重检 → 把回复粘贴回下方，一键回填并同步明细 / 看板 / 云端。</div>'
-      + '<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">'
-      + '<button class="btn btn-outline btn-sm" id="zcCopyExtAiBtn" onclick="zcCopyExternalAiPrompt(' + index + ')">📋 复制本单资料</button>'
-      + '<a class="btn btn-outline btn-sm" href="https://chat.deepseek.com/" target="_blank" rel="noopener">打开 DeepSeek ↗</a>'
-      + '<a class="btn btn-outline btn-sm" href="https://www.doubao.com/chat/" target="_blank" rel="noopener">打开豆包 ↗</a>'
-      + '<button class="btn btn-outline btn-sm" onclick="zcPasteExternalAi(' + index + ')">📥 读取剪贴板</button>'
-      + '<span id="zcExternalAiStatus" style="font-size:12px;color:var(--gray-500);"></span></div>'
-      + '<textarea id="zcExternalAiText" placeholder="把 DeepSeek / 豆包的质检回复整段粘贴到这里（支持 ```json 代码块和前后说明文字）" style="width:100%;box-sizing:border-box;min-height:96px;margin-top:8px;padding:8px 10px;border:1px solid var(--gray-300);border-radius:6px;font-size:12.5px;line-height:1.6;resize:vertical;"></textarea>'
-      + '<div style="margin-top:8px;"><button class="btn btn-primary btn-sm" onclick="zcApplyExternalAi(' + index + ')">✅ 应用 AI 结果</button>'
-      + ' <span style="font-size:12px;color:var(--gray-500);">已定型单也可再次粘贴覆盖；仅管理员可操作。</span></div></div>';
-  }
+  /* 20261129m) 外部 AI 复核已移到「确认保存并应用结论」之前的折叠按钮，见 qcQualityResultHtml()。 */
   document.getElementById('recordModalBody').innerHTML = html;
   document.getElementById('recordModal').classList.add('show');
 }
@@ -2038,6 +2024,16 @@ function qcDoExport() {
     '.zc-redline-reason input[type=text]{width:100%!important;box-sizing:border-box!important;padding:8px 10px!important;border:1px solid #fdba74!important;border-radius:5px!important;font-size:13px!important;background:#fff!important;color:#334155!important;}',
     '.zc-redline-reason .zc-rl-hint{font-size:11px;color:#b45309;margin-top:5px;line-height:1.5;}',
     '.zc-rl-log{margin-top:6px;padding:6px 9px;background:#fef2f2;border:1px solid #fecaca;border-radius:5px;font-size:12px;color:#991b1b;line-height:1.6;}',
+    /* 20261129m：计算口径说明只保留在源码注释里，界面不再渲染（口径：红线整单0分 / 改判恢复其他维度 / 确认后同步看板与知识库） */
+    '.zc-rl-hint,.zc-admin-hint{display:none!important;}',
+    /* 平台禁忌改判理由挪到维度表内该行下方，且有改判才出现 */
+    '.zc-redline-reason{margin:6px 0 8px!important;padding:8px 10px!important;}',
+    '.zc-redline-reason .zc-rl-line{display:flex;align-items:center;gap:6px;flex-wrap:wrap;}',
+    '.zc-redline-reason .zc-rl-line input[type=text]{flex:1;min-width:180px;}',
+    /* 外部 AI 复核：未展开时只是一个按钮 */
+    '.zc-extai-section{padding:10px 12px!important;}',
+    '.zc-extai-section .zc-extai-toggle{min-width:210px;}',
+    '.zc-extai-pending{font-size:12px;color:#b45309;margin-left:6px;}',
     /* 20261129d-1) 顶部头部 + tab + 搜索栏固定（!important 覆盖 media 里的 relative/static） */
     /* 关键：overflow-x:hidden 会让 body 成为滚动容器从而使 sticky 失效，改用 clip 不创建滚动容器 */
     'html,body{overflow-x:clip!important;}',
@@ -2292,7 +2288,42 @@ function zcRefreshConclusionDraft(r) {
     d.final = String(d.final || '').replace(/判定为「(优秀|达标|不达标)」/, '判定为「' + g + '」');
   }
 }
+/* 20261129m) 平台禁忌改判：先展开行下方的理由框，填完点「确认改判」才真正改分。
+   这样没有改判时理由框不显示，改判时理由就近出现在平台禁忌那一行下面。 */
 function zcDimGradeChange(index, d, newGrade) {
+  var r = results[index]; if (!r) return;
+  if (!zcIsAdmin()) { showToast('仅管理员可修改', 'error'); return; }
+  /* 手动改维度等级视为放弃待确认的 AI 结果，避免保存时被暂存覆盖 */
+  if (r._zcExternalAiDraft) {
+    delete r._zcExternalAiDraft; delete r._zcExternalAiDraftAt;
+    var _pe = document.getElementById('zcExtAiPending'); if (_pe) _pe.textContent = '';
+  }
+  if (DIM_NAMES[d] !== '平台禁忌') return zcDimGradeChangeApply(index, d, newGrade);
+  var _cur = (r.scores['平台禁忌'] === 0) ? '不达标' : '通过';
+  if (newGrade === _cur) {
+    r._zcRedlinePendingGrade = '';
+    var _row0 = document.getElementById('zcRedlineReasonRow'); if (_row0) _row0.style.display = 'none';
+    return;
+  }
+  r._zcRedlinePendingGrade = newGrade;
+  var _row = document.getElementById('zcRedlineReasonRow'); if (_row) _row.style.display = '';
+  var _inp = document.getElementById('zcRedlineReason'); if (_inp) { _inp.value = ''; _inp.focus(); }
+  showToast('请在「平台禁忌」下方填写改判理由，再点「确认改判」', 'info');
+}
+function zcConfirmRedlineChange(index) {
+  var r = results[index];
+  if (!r || !zcIsAdmin()) { showToast('仅管理员可操作', 'error'); return; }
+  var _g = r._zcRedlinePendingGrade;
+  if (!_g) { showToast('请先选择要改成的新等级', 'error'); return; }
+  var _inp = document.getElementById('zcRedlineReason');
+  if (!String((_inp && _inp.value) || '').trim()) {
+    showToast('改判必须写明理由', 'error'); if (_inp) _inp.focus(); return;
+  }
+  r._zcRedlinePendingGrade = '';
+  zcDimGradeChangeApply(index, DIM_NAMES.indexOf('平台禁忌'), _g);
+}
+/* 原改判执行体：保留原有分数/等级/理由记录口径，只由上面的「确认改判」触发 */
+function zcDimGradeChangeApply(index, d, newGrade) {
   var r = results[index]; if (!r) return;
   if (!zcIsAdmin()) { showToast('仅管理员可修改', 'error'); return; }
   var dim = DIM_NAMES[d];
@@ -2407,6 +2438,19 @@ function zcSyncCaseToKnowledge(r) {
 function zcAdminApplyConclusion(index) {
   var r = results[index];
   if (!r || !zcIsAdmin()) { showToast('仅管理员可操作', 'error'); return; }
+  /* 20261129m) 外部 AI 复核暂存结果在这里一次性生效：先落分数/明细，再用结论草稿覆盖说明文字；申诉状态保留 */
+  if (r._zcExternalAiDraft) {
+    var _jd = r._zcExternalAiDraft;
+    var _ap = r.appeal, _ad = r.appealAdjusted;
+    for (var _kf in _jd) if (Object.prototype.hasOwnProperty.call(_jd, _kf)) r[_kf] = _jd[_kf];
+    if (_ap) r.appeal = _ap;
+    if (_ad) r.appealAdjusted = _ad;
+    r.aiJudgeSource = 'external-paste';
+    r.aiJudgeAt = new Date().toISOString();
+    r.externalAiReviewBy = (AUTH && AUTH.name) || '管理员';
+    delete r._zcExternalAiDraft;
+    delete r._zcExternalAiDraftAt;
+  }
   var d = r._zcConclusionDraft;
   if (d) r.aiCaseSummary = { reply: d.reply || '', gradeWhy: d.gradeWhy || '', final: d.final || '' };
   r._zcManualLocked = true;
@@ -2455,6 +2499,22 @@ function qcQualityResultHtml(r) {
       }
     }
     html += '</tr>';
+    /* 20261129m) 平台禁忌改判理由：只在该行下方显示，没有改判（既无待确认也无历史记录）时整行隐藏。
+       口径写在注释里：命中不达标=整单0分；改回通过=恢复改判前其他维度分数；每次改判记录理由与时间。 */
+    if (admin && isRedline) {
+      var _rlShown = !!r._zcRedlinePendingGrade || !!(r._zcRedlineReasons && r._zcRedlineReasons.length);
+      html += '<tr id="zcRedlineReasonRow"' + (_rlShown ? '' : ' style="display:none;"') + '><td colspan="3">'
+        + '<div class="zc-redline-reason"><label>平台禁忌改判理由（必填）</label>'
+        + '<div class="zc-rl-line"><input type="text" id="zcRedlineReason" placeholder="写明本次改判理由，例如：核实买家投诉属平台禁售商品">'
+        + '<button type="button" class="btn btn-primary btn-sm" onclick="zcConfirmRedlineChange(' + index + ')">确认改判</button></div>';
+      if (r._zcRedlineReasons && r._zcRedlineReasons.length) {
+        for (var _rli = r._zcRedlineReasons.length - 1; _rli >= 0; _rli--) {
+          var _rl = r._zcRedlineReasons[_rli];
+          html += '<div class="zc-rl-log">[' + escHtml(_rl.at || '') + '] ' + escHtml(_rl.by || '') + ' 改为「' + escHtml(_rl.grade || '') + '」：' + escHtml(_rl.reason || '') + '</div>';
+        }
+      }
+      html += '</div></td></tr>';
+    }
   }
   var _tg = r.grade || '-';
   var _tc = _tg === '优秀' ? 'score-excellent' : (_tg === '达标' ? 'score-pass' : (_tg === '不达标' ? 'score-fail' : 'score-na'));
@@ -2477,18 +2537,25 @@ function qcQualityResultHtml(r) {
         + '<textarea id="zcConcWhy" oninput="zcEditConc(\'gradeWhy\',this.value)">' + escHtml(_cc.gradeWhy || '') + '</textarea></div>'
         + '<div class="zc-conc-block"><label class="zc-conc-label">最终结论</label>'
         + '<textarea id="zcConcFinal" oninput="zcEditConc(\'final\',this.value)">' + escHtml(_cc.final || '') + '</textarea></div>';
-      /* 20261129c-4) 平台禁忌改判理由输入（管理员可见） */
-      html += '<div class="zc-redline-reason"><label>平台禁忌改判理由（必填）</label>'
-        + '<input type="text" id="zcRedlineReason" placeholder="修改「平台禁忌」等级前请写明理由，例如：核实买家投诉属平台禁售商品">'
-        + '<div class="zc-rl-hint">选择「不达标」将命中红线、整单计 0 分；选择「通过」则恢复其他维度正常评分。每次改判都会记录理由与时间。</div>';
-      if (r._zcRedlineReasons && r._zcRedlineReasons.length) {
-        for (var _rli = r._zcRedlineReasons.length - 1; _rli >= 0; _rli--) {
-          var _rl = r._zcRedlineReasons[_rli];
-          html += '<div class="zc-rl-log">[' + escHtml(_rl.at || '') + '] ' + escHtml(_rl.by || '') + ' 改为「' + escHtml(_rl.grade || '') + '」：' + escHtml(_rl.reason || '') + '</div>';
-        }
-      }
-      html += '</div>';
-      html += '<div class="zc-admin-edit"><div class="zc-admin-hint">修改上方维度等级（含平台禁忌）会自动更新对应得分与总等级；确认保存后同步明细、数据看板，并把本案例写入质检知识库供后续质检参考。</div>'
+      /* 20261129m) 外部 AI 复核（DeepSeek / 豆包）：默认折叠成一个按钮，位置在「确认保存并应用结论」之前。
+         隐藏口径：AI 结果先解析暂存，确认后随结论一起同步明细 / 看板 / 知识库 / 云端。 */
+      var _extOpen = !!window.__zcExtAiOpen;
+      html += '<div class="detail-section zc-extai-section" id="zcExternalAiBox">'
+        + '<button type="button" class="btn btn-outline btn-sm zc-extai-toggle" id="zcExtAiToggleBtn" onclick="zcExtAiToggle()">外部 AI 复核（DeepSeek / 豆包）' + (_extOpen ? ' ▾ 收起' : ' ▸ 展开') + '</button>'
+        + '<div id="zcExternalAiBody" style="display:' + (_extOpen ? 'block' : 'none') + ';margin-top:8px;">'
+        + '<div style="font-size:12px;color:var(--gray-600);line-height:1.7;margin-bottom:8px;">复制本单<b>全部资料</b>（质检标准、等级规则、档位清单、禁忌词库、适用 SOP 清单、完整回邮原文）→ 粘贴到 DeepSeek / 豆包按同一套标准重检 → 把回复粘回下方，解析后需点「确认保存并应用结论」才生效。</div>'
+        + '<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">'
+        + '<button type="button" class="btn btn-outline btn-sm" id="zcCopyExtAiBtn" onclick="zcCopyExternalAiPrompt(' + index + ')">📋 复制本单资料</button>'
+        + '<a class="btn btn-outline btn-sm" href="https://chat.deepseek.com/" target="_blank" rel="noopener">打开 DeepSeek ↗</a>'
+        + '<a class="btn btn-outline btn-sm" href="https://www.doubao.com/chat/" target="_blank" rel="noopener">打开豆包 ↗</a>'
+        + '<button type="button" class="btn btn-outline btn-sm" onclick="zcPasteExternalAi(' + index + ')">📥 读取剪贴板</button>'
+        + '<span id="zcExternalAiStatus" style="font-size:12px;color:var(--gray-500);"></span></div>'
+        + '<textarea id="zcExternalAiText" placeholder="把 DeepSeek / 豆包的质检回复整段粘贴到这里（支持 ```json 代码块和前后说明文字）" style="width:100%;box-sizing:border-box;min-height:96px;margin-top:8px;padding:8px 10px;border:1px solid var(--gray-300);border-radius:6px;font-size:12.5px;line-height:1.6;resize:vertical;"></textarea>'
+        + '<div style="margin-top:8px;"><button type="button" class="btn btn-outline btn-sm" onclick="zcApplyExternalAi(' + index + ')">✅ 应用 AI 结果</button>'
+        + '<span class="zc-extai-pending" id="zcExtAiPending">' + (r._zcExternalAiDraft ? '已暂存，待点「确认保存并应用结论」生效' : '') + '</span></div>'
+        + '</div></div>';
+      /* 口径说明（隐藏）：修改上方维度等级会自动更新得分与总等级；确认后同步明细 / 看板 / 知识库。 */
+      html += '<div class="zc-admin-edit">'
         + '<div class="zc-admin-bar"><button class="btn btn-primary btn-sm" id="zcApplyBtn" onclick="zcAdminApplyConclusion(' + index + ')">✓ 确认保存并应用结论</button>'
         + '<button class="btn btn-outline btn-sm" onclick="zcResetConclusion(' + index + ')">撤销本次修改</button></div></div>';
     } else {
@@ -2509,6 +2576,8 @@ function zcEditConc(field, value) {
 function zcResetConclusion(index) {
   var r = results[index]; if (!r) return;
   delete r._zcConclusionDraft;
+  delete r._zcExternalAiDraft;
+  delete r._zcExternalAiDraftAt;
   zcRefreshConclusionDraft(r);
   showDetail(index);
 }
@@ -2675,6 +2744,15 @@ function zcExtAiStatus(msg, color) {
   var el = document.getElementById('zcExternalAiStatus');
   if (el) { el.textContent = msg || ''; el.style.color = color || 'var(--gray-500)'; }
 }
+/* 20261129m) 外部 AI 复核默认折叠；记住展开状态，刷新/切换详情时不突然铺开 */
+function zcExtAiToggle() {
+  var body = document.getElementById('zcExternalAiBody');
+  var btn = document.getElementById('zcExtAiToggleBtn');
+  if (!body) return;
+  window.__zcExtAiOpen = body.style.display === 'none';
+  body.style.display = window.__zcExtAiOpen ? 'block' : 'none';
+  if (btn) btn.textContent = '外部 AI 复核（DeepSeek / 豆包）' + (window.__zcExtAiOpen ? ' ▾ 收起' : ' ▸ 展开');
+}
 function zcCopyExternalAiPrompt(index) {
   /* 仅真实管理员可见可用（AUTH.role==='admin'），admin-mode 预览态不算 */
   if (typeof zcIsAdmin === 'function' && !zcIsAdmin()) { showToast('仅管理员可操作', 'error'); return; }
@@ -2754,30 +2832,23 @@ function zcApplyExternalAi(index) {
     zcExtAiStatus('解析失败：' + em, '#b91c1c');
     return;
   }
-  var appealKeep = r.appeal, adjustKeep = r.appealAdjusted;
-  for (var f in judged) if (Object.prototype.hasOwnProperty.call(judged, f)) r[f] = judged[f];
-  if (appealKeep) r.appeal = appealKeep;
-  if (adjustKeep) r.appealAdjusted = adjustKeep;
-  r.aiJudgeSource = 'external-paste';
-  r.aiJudgeAt = new Date().toISOString();
-  r.externalAiReviewBy = (AUTH && AUTH.name) || '管理员';
-  delete r._zcConclusionDraft;
-  try { if (typeof zcRefreshConclusionDraft === 'function') zcRefreshConclusionDraft(r); } catch (e) {}
-  try { renderDetailTable(); } catch (e) {}
-  try { if (typeof qcSyncDashboard === 'function') qcSyncDashboard(); else renderDashboard(); } catch (e) {}
-  try { saveDataToUrl(); } catch (e) {}
-  zcExtAiStatus('回填完成：' + r.grade + ' / ' + r.totalScore + ' 分，正在同步云端…', '#16a34a');
-  showToast('外部 AI 结果已回填：' + r.grade + ' / ' + r.totalScore + ' 分，正在同步云端…', 'info');
-  try { showDetail(index); } catch (e) {}
+  /* 20261129m) 只解析暂存：不改主数据、不重绘明细/看板、不写 URL、不上传云端。
+     必须点「确认保存并应用结论」才由 zcAdminApplyConclusion 一次性落盘同步。 */
+  r._zcExternalAiDraft = judged;
+  r._zcExternalAiDraftAt = new Date().toISOString();
   try {
-    cloudSaveState().then(function(){
-      zcExtAiStatus('已同步云端：' + r.grade + ' / ' + r.totalScore + ' 分', '#16a34a');
-      showToast('已回填并同步云端', 'success');
-    }).catch(function(err){
-      zcExtAiStatus('本机已更新，云端同步失败：' + String((err && err.message) || err), '#b91c1c');
-      showToast('本机已更新，但云端同步失败，请导出备份', 'error');
-    });
+    if (judged.aiCaseSummary) {
+      if (!r._zcConclusionDraft) zcRefreshConclusionDraft(r);
+      var _cs = judged.aiCaseSummary;
+      if (_cs.reply) { r._zcConclusionDraft.reply = _cs.reply; var _t1 = document.getElementById('zcConcReply'); if (_t1) _t1.value = _cs.reply; }
+      if (_cs.gradeWhy) { r._zcConclusionDraft.gradeWhy = _cs.gradeWhy; var _t2 = document.getElementById('zcConcWhy'); if (_t2) _t2.value = _cs.gradeWhy; }
+      if (_cs.final) { r._zcConclusionDraft.final = _cs.final; var _t3 = document.getElementById('zcConcFinal'); if (_t3) _t3.value = _cs.final; }
+    }
   } catch (e) {}
+  var _pend = document.getElementById('zcExtAiPending');
+  if (_pend) _pend.textContent = '已解析：' + (judged.grade || '-') + ' / ' + (judged.totalScore == null ? '-' : judged.totalScore) + ' 分，待点「确认保存并应用结论」生效';
+  zcExtAiStatus('已解析，尚未生效；请点下方「确认保存并应用结论」', '#b45309');
+  showToast('AI 结果已暂存，点「确认保存并应用结论」后才生效', 'info');
 }
 
 /* ---------- 20261129g-1) 重点邮件标记：只有定位到具体事实邮件才标 ----------
