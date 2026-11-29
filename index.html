@@ -1793,10 +1793,22 @@ function showDetail(index) {
   if (r.knowledgeEvidence && r.knowledgeEvidence.length) { html += '<div class="detail-section"><h4>知识库命中记录</h4><div class="detail-msg-box">'; for (var ke = 0; ke < r.knowledgeEvidence.length; ke++) { var kev = r.knowledgeEvidence[ke]; html += '<div style="margin-bottom:8px;"><b>' + escHtml(kev.title) + '</b>（' + escHtml(knowledgeTypeLabel(kev.type)) + '）<br>' + escHtml(kev.content); var kevb = findKnowledgeById(kev.id); if (kevb && kevb.sourceType === 'url') html += ' <a href="' + escHtml(kevb.url) + '" target="_blank" style="color:var(--primary);text-decoration:underline;">🔗 打开文档</a>'; else if (kevb && kevb.sourceType === 'file') html += ' <a href="#" onclick="openKnowledgeFileById(\'' + escHtml(kevb.id) + '\');return false;" style="color:var(--primary);text-decoration:underline;">📄 打开附件</a>'; html += '</div>'; } html += '</div></div>'; }
   html += buildReplyDataBlockHtml(r, 'replyChat_' + index);
   // 【20261127】旧「查看/处理申诉」按钮已删除；统一在查看详情下方展开申诉申请。
-  html += '<div class="detail-section" id="detailAppealSection"><h4>申诉</h4>'
-       + '<div style="margin-bottom:8px;">当前状态：' + appealStatusBadge(getAppealStatus(r)) + '</div>'
-       + '<button class="btn btn-outline btn-sm" id="detailAppealBtn" onclick="qcDetailAppealToggle(' + index + ')">申诉</button>'
-       + '<div id="detailAppealPanel" style="display:none;margin-top:12px;"></div></div>';
+  // 【20261130b】无不达标项且不已有申诉记录的单不显示申诉入口：没有可申诉的扣分维度就不该有申诉按钮。
+  // 口径：只要任一维度 details[dim].grade==='不达标' 即视为"有不达标项"；已申诉的单仍显示以便查看/撤回。
+  var _zcFailDim = false;
+  try {
+    var _zd = r.details || {};
+    for (var _dk in _zd) { if (Object.prototype.hasOwnProperty.call(_zd, _dk) && _zd[_dk] && _zd[_dk].grade === '不达标') { _zcFailDim = true; break; } }
+  } catch (e) {}
+  var _zcAppealStatus = '';
+  try { _zcAppealStatus = getAppealStatus(r) || '无申诉'; } catch (e) { _zcAppealStatus = '无申诉'; }
+  var _zcHasAppeal = _zcAppealStatus !== '无申诉';
+  if (_zcFailDim || _zcHasAppeal) {
+    html += '<div class="detail-section" id="detailAppealSection"><h4>申诉</h4>'
+         + '<div style="margin-bottom:8px;">当前状态：' + appealStatusBadge(_zcAppealStatus) + '</div>'
+         + '<button class="btn btn-outline btn-sm" id="detailAppealBtn" onclick="qcDetailAppealToggle(' + index + ')">申诉</button>'
+         + '<div id="detailAppealPanel" style="display:none;margin-top:12px;"></div></div>';
+  }
   // 【20261127】「判分来源」板块已隐藏（判分时间/批次/重判对比不再在详情页展示）。
   // 【R32】详情底部：单条 AI 模型重跑（仅未定型单；已定型单永久锁定，不显示入口）
   if (typeof isAdminMode === 'function' && isAdminMode() && !r.aiFinalized) {
@@ -3699,6 +3711,83 @@ if (typeof window._qcAiBulkCheckpoint === 'function') {
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function(){ setTimeout(start, 0); });
   else start();
   window.zcNonAdminGate = { isAdminUser: isAdminUser, dueNow: dueNow, upload: upload, readPending: readPending, hasPending: hasPending, mergePendingBack: mergePendingBack };
+})();
+
+/* ---------- 20261130b) 撤回墓碑：防止刷新后云端旧申诉把已撤回状态冲回来 ----------
+   根因（真实云端数据确认）：撤回时 qcWithdrawAppeal 调 cloudSaveState 异步写云端，
+   用户快速刷新打断写入 → 新页面先秒开本机缓存(显示已撤回)，几秒后
+   qcFetchLatestAndRefresh 走 importAllData('cloud') 整体替换 results(app.js:11353)，
+   把云端还没更新的旧「申诉被拒」覆盖回来 —— 表现为「刷新没多久又恢复被拒」。
+   方案：撤回成功后把该单的(无申诉状态+分数快照)记到本机墓碑；云端整体替换后，
+   若云端该单申诉时间戳早于墓碑撤回时间(说明是旧数据)才用墓碑恢复，
+   撤回之后产生的新审核仍服从云端，不误挡他人新操作。恢复后补写一次云端修正旧数据。 */
+(function () {
+  var TOMB_KEY = 'qc_withdraw_tomb_v1';
+  function load() { try { return JSON.parse(localStorage.getItem(TOMB_KEY) || '{}') || {}; } catch (e) { return {}; } }
+  function save(m) { try { localStorage.setItem(TOMB_KEY, JSON.stringify(m)); } catch (e) {} }
+  function kOf(r) { try { return getStableRecordKey(r); } catch (e) { return String((r && (r.order || r.account || r.agent)) || ''); } }
+
+  // 1) 撤回成功后写墓碑（qcWithdrawAppeal 的 confirm 与状态改动都是同步的，调用返回后即可读新状态）
+  if (typeof window.qcWithdrawAppeal === 'function') {
+    var _origWithdraw = window.qcWithdrawAppeal;
+    window.qcWithdrawAppeal = function (idx) {
+      var ret = _origWithdraw.apply(this, arguments);
+      setTimeout(function () {
+        try {
+          var r = (typeof results !== 'undefined') ? results[idx] : null;
+          if (!r || !r.appeal || r.appeal.status !== '无申诉') return;
+          var m = load();
+          m[kOf(r)] = {
+            withdrawnAt: r.appeal.withdrawnAt || new Date().toISOString(),
+            appeal: JSON.parse(JSON.stringify(r.appeal)),
+            scores: r.scores ? JSON.parse(JSON.stringify(r.scores)) : null,
+            details: r.details ? JSON.parse(JSON.stringify(r.details)) : null,
+            totalScore: r.totalScore, grade: r.grade,
+            appealAdjusted: !!r.appealAdjusted,
+            appealApprovedModules: (r.appealApprovedModules || []).slice()
+          };
+          save(m);
+        } catch (e) {}
+      }, 0);
+      return ret;
+    };
+  }
+
+  // 2) 云端拉取整体替换后应用墓碑（本包装在 20261130a 闸门之后执行，链路：本包装→闸门→原始）
+  if (typeof window.importAllData === 'function') {
+    var _origImport = window.importAllData;
+    window.importAllData = function (data, source) {
+      var ret = _origImport.apply(this, arguments);
+      try {
+        var m = load(), keys = Object.keys(m), restored = 0;
+        if (keys.length && typeof results !== 'undefined') {
+          for (var i = 0; i < results.length; i++) {
+            var r = results[i], t = m[kOf(r)];
+            if (!t || !r.appeal) continue;
+            var st = r.appeal.status || '无申诉';
+            if (st === '无申诉') continue;                                  // 云端已是撤回态：无需处理
+            var ct = r.appeal.reviewedAt || r.appeal.submittedAt || '';
+            if (ct && String(ct) >= String(t.withdrawnAt)) continue;         // 云端有撤回之后的新审核：服从云端
+            r.appeal = JSON.parse(JSON.stringify(t.appeal));
+            if (t.scores) r.scores = JSON.parse(JSON.stringify(t.scores));
+            if (t.details) r.details = JSON.parse(JSON.stringify(t.details));
+            if (t.totalScore !== undefined) r.totalScore = t.totalScore;
+            if (t.grade !== undefined) r.grade = t.grade;
+            r.appealAdjusted = !!t.appealAdjusted;
+            r.appealApprovedModules = (t.appealApprovedModules || []).slice();
+            restored++;
+          }
+          if (restored) {
+            try { renderDetailTable(); } catch (e) {}
+            try { if (typeof qcSyncDashboard === 'function') qcSyncDashboard(); else renderDashboard(); } catch (e) {}
+            try { qcRefreshAppealBadges(); } catch (e) {}
+            if (source === 'cloud') setTimeout(function () { try { cloudSaveState().catch(function () {}); } catch (e) {} }, 900);
+          }
+        }
+      } catch (e) {}
+      return ret;
+    };
+  }
 })();
 </script>
 
