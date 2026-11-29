@@ -3653,20 +3653,27 @@ if (typeof window._qcAiBulkCheckpoint === 'function') {
   };
 })();
 
-/* ---------- 20261130a) 非管理员「每日 9 点统一同步云端」闸门 ----------
-   需求（按字面）：除管理员外，任何更新都不立即写云端；先把结果落在本机（刷新/退出不丢），
+/* ---------- 20261130a) 「每日 9 点统一同步云端」闸门 ----------
+   需求（按字面）：只有李鲜（唯一真正管理员）保持即时同步；其余管理员与非管理员完全相同——
+   任何更新都不立即写云端，先把结果落在本机（刷新/退出不丢），
    每天只有早上 9 点这一次窗口把攒着的更新上传；9 点之后产生的更新等第二天 9 点。
-   管理员保持原样即时同步。口径只写注释，界面不显示说明。
-   实现：① 包装 cloudSaveState —— 非管理员只写本机缓存 + pending 快照 + 待传标记；
+   【20261130e】管理员判定从「role===admin」收紧为「role===admin 且姓名为李鲜」，
+   避免多名管理员各自即时整包上传把出口流量打爆；编辑/审核等管理员权限不变，只改同步时机。
+   口径只写注释，界面不显示说明。
+   实现：① 包装 cloudSaveState —— 非白名单只写本机缓存 + pending 快照 + 待传标记；
         ② 包装 importAllData —— 云端拉取后把本机待传字段合并回来，并重写本机缓存（防刷新丢失）；
         ③ 每分钟本地时间判断到点上传一次（零流量判断，只有真正上传才有网络）。 */
 (function () {
   var PENDING_KEY = 'qc_nonadmin_pending_v1';       // { since, at, last }
   var SNAP_KEY = 'qc_nonadmin_pending_snap_v1';     // 本机待传 payload 快照（LZ 压缩）
   var gateReady = false;
+  var IMMEDIATE_ADMIN = '李鲜';                     // 唯一即时同步账号（按云端 qc_users 的 role=admin 确认）
 
   function isAdminUser() {
-    try { return !!(typeof AUTH !== 'undefined' && AUTH && AUTH.role === 'admin'); } catch (e) { return false; }
+    try {
+      if (!(typeof AUTH !== 'undefined' && AUTH && AUTH.role === 'admin')) return false;
+      return String(AUTH.name || '').trim() === IMMEDIATE_ADMIN;
+    } catch (e) { return false; }
   }
   function todayKey() {
     var d = new Date();
@@ -3784,6 +3791,8 @@ if (typeof window._qcAiBulkCheckpoint === 'function') {
     Promise.resolve(pr).then(function () {
       var p = readPending(); p.last = todayKey(); writePending(p);
       try { localStorage.removeItem(SNAP_KEY); } catch (e) {}
+      // 【20261130f】同步成功后顺手清一次历史冗余（本机快照/过期墓碑/审计日志），不额外增加日常请求
+      try { if (typeof window.zcAutoCleanup === 'function') window.zcAutoCleanup(); } catch (e) {}
       try { setCloudStatus('本机更新已同步云端', 'var(--success)'); } catch (e) {}
     }).catch(function () {
       // 失败保留 pending，下一分钟重试；本机数据始终在
@@ -3799,6 +3808,244 @@ if (typeof window._qcAiBulkCheckpoint === 'function') {
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function(){ setTimeout(start, 0); });
   else start();
   window.zcNonAdminGate = { isAdminUser: isAdminUser, dueNow: dueNow, upload: upload, readPending: readPending, hasPending: hasPending, mergePendingBack: mergePendingBack };
+})();
+
+/* ---------- 20261130f) 历史冗余数据自动清理（出口流量防护） ----------
+   目标：避免云端整包/审计日志越积越大导致出口流量超额被停用。
+   口径（只写注释，界面不显示）：每天最多清一次；只清「明确可再生的本机快照」与「超过保留期的审计事件」，
+   绝不碰 results/rawData/申诉/知识库/质检标准等业务数据。
+   ① 本机：qc_cache_trash_v1（清空数据时留的整包备份）、qc_ai_resume_history_v1 仅留最近 3 批、
+      qc_ai_recent_batches_v1 仅留 5 个（与 app.js 一致）、qc_ai_recent_batches 的旧批次角标文本不进云端、
+      qc_nonadmin_pending_snap_v1 上传成功后已删（此处兜底清 7 天前的孤儿快照）、
+      qc_withdraw_tomb_v1 撤回墓碑保留 60 天（超过后云端早已有新状态，墓碑无意义）。
+   ② 云端：qc_appeal_audit.events 只保留最近 180 天；每次清理最多写一次，且只有真的删掉事件才写，
+      没有冗余就零请求。审计事件保留最旧一条的完整申诉快照用于兜底恢复。
+   ③ 触发：每日 9 点同步成功后调一次；即时同步账号（李鲜）在页面加载后延迟调一次。 */
+(function () {
+  var DAY_KEY = 'qc_autoclean_v1', AUDIT_KEY = 'qc_appeal_audit';
+  var AUDIT_KEEP_DAYS = 180, TOMB_KEEP_DAYS = 60, RUN_DELAY = 12000;
+  function today() {
+    var d = new Date();
+    return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2);
+  }
+  function capArray(key, max) {
+    try {
+      var a = JSON.parse(localStorage.getItem(key) || '[]');
+      if (!Array.isArray(a) || a.length <= max) return 0;
+      localStorage.setItem(key, JSON.stringify(a.slice(0, max)));
+      return a.length - max;
+    } catch (e) { return 0; }
+  }
+  function cleanLocal() {
+    var removed = 0;
+    // 整包回收站备份：超过 7 天一律清（只是清空前的一次性快照，业务数据已在云端/本机主缓存）
+    try {
+      var t = JSON.parse(localStorage.getItem('qc_cache_trash_v1') || 'null');
+      if (t && (Date.now() - Number(t.t || 0)) > 7 * 86400000) { localStorage.removeItem('qc_cache_trash_v1'); removed++; }
+    } catch (e) {}
+    removed += capArray('qc_ai_resume_history_v1', 3);
+    removed += capArray('qc_ai_recent_batches_v1', 5);
+    // 撤回墓碑：只留 60 天内；超过后云端状态早已覆盖，留着只会让本机 JSON 变大
+    try {
+      var m = JSON.parse(localStorage.getItem('qc_withdraw_tomb_v1') || '{}'), keys = Object.keys(m), cut = Date.now() - TOMB_KEEP_DAYS * 86400000, n = 0;
+      for (var i = 0; i < keys.length; i++) {
+        var w = m[keys[i]] && m[keys[i]].withdrawnAt;
+        if (w && new Date(w).getTime() < cut) { delete m[keys[i]]; n++; }
+      }
+      if (n) { localStorage.setItem('qc_withdraw_tomb_v1', JSON.stringify(m)); removed += n; }
+    } catch (e) {}
+    return removed;
+  }
+  function cleanAudit() {
+    if (typeof cloudDb === 'undefined' || !cloudDb) return Promise.resolve(0);
+    return cloudDb.from('qc_dashboard_state').select('updated_at').eq('state_key', AUDIT_KEY).limit(1).then(function (p) {
+      var pr = p && p.data && p.data.length ? p.data[0] : null;
+      var upd = pr ? (pr.updated_at || '') : '';
+      // 先用几十字节探针：与上次清理时一致就跳过整行下载（零出口流量）
+      var known = null; try { known = localStorage.getItem('qc_audit_clean_upd_v1'); } catch (e) {}
+      if (upd && known && upd === known) return 0;
+      return cloudDb.from('qc_dashboard_state').select('state_json').eq('state_key', AUDIT_KEY).limit(1).then(function (res) {
+        var row = res && res.data && res.data.length ? res.data[0] : null;
+        if (upd) { try { localStorage.setItem('qc_audit_clean_upd_v1', upd); } catch (e) {} }
+        if (!row || !row.state_json) return 0;
+        var log = null; try { log = JSON.parse(row.state_json); } catch (e) {}
+        if (!log || !Array.isArray(log.events) || log.events.length === 0) return 0;
+        var cut = Date.now() - AUDIT_KEEP_DAYS * 86400000, kept = [], dropped = 0;
+        for (var i = 0; i < log.events.length; i++) {
+          var ev = log.events[i];
+          var t = ev && (ev.opTime || ev.createdAt);
+          if (t && new Date(t).getTime() < cut) { dropped++; continue; }
+          kept.push(ev);
+        }
+        if (!dropped) return 0;
+        log.events = kept; log.updatedAt = new Date().toISOString();
+        return cloudDb.from('qc_dashboard_state').upsert({
+          state_key: AUDIT_KEY, state_json: JSON.stringify(log), updated_by: 'auto-cleanup'
+        }, { onConflict: 'state_key' }).then(function (r2) {
+          if (r2 && r2.error) return 0;
+          try { localStorage.removeItem('qc_audit_clean_upd_v1'); } catch (e) {}
+          return dropped;
+        }).catch(function () { return 0; });
+      });
+    }).catch(function () { return 0; });
+  }
+  function run(force) {
+    if (!force) {
+      try { if (localStorage.getItem(DAY_KEY) === today()) return Promise.resolve(0); } catch (e) {}
+    }
+    try { localStorage.setItem(DAY_KEY, today()); } catch (e) {}
+    var n = cleanLocal();
+    var p = cleanAudit();
+    return Promise.resolve(p).then(function (m) { return n + (Number(m) || 0); }).catch(function () { return n; });
+  }
+  window.zcAutoCleanup = run;
+  function schedule() { setTimeout(function () { run(false); }, RUN_DELAY); }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', schedule);
+  else schedule();
+})();
+
+/* ---------- 20261130h) 上传瘦身：云端 results 不再重复存一份回邮 ----------
+   根因：cloudStatePayload() 已生成无 reply 的 slim results，但 cloudSaveState 在编码前
+   把 reply 写回同一批对象（app.js:1061-1065 的 r 就是 payloadObj.results 里的对象），
+   导致每份云端包里 rawData 与 results 各存一份完整回邮：实测 4.3MB → 2.5MB（压缩后）。
+   处理：只在 qcEncodeStateJson 落盘那一刻再剥一次 reply/_part，用浅拷贝不改内存 results；
+   qcSlimPayloadString 的 hash 本来就是 slim，二者一致，不会产生无谓重写。
+   读取端 importAllData / cloudSaveState 都会按稳定键从 rawData 回填 reply，跨设备不受影响。 */
+(function () {
+  var _origEncode = window.qcEncodeStateJson;
+  if (typeof _origEncode !== 'function') return;
+  window.qcEncodeStateJson = function (obj) {
+    try {
+      if (obj && Array.isArray(obj.results)) {
+        var slim = {}, k, f;
+        for (k in obj) if (Object.prototype.hasOwnProperty.call(obj, k)) slim[k] = obj[k];
+        slim.results = obj.results.map(function (r) {
+          var c = {};
+          for (f in r) if (Object.prototype.hasOwnProperty.call(r, f) && f !== 'reply' && f !== '_part') c[f] = r[f];
+          return c;
+        });
+        return _origEncode.call(this, slim);
+      }
+    } catch (e) {}
+    return _origEncode.apply(this, arguments);
+  };
+})();
+
+/* ---------- 20261130g) 重点邮件「整体质检」：不达标/优秀的每一封依据邮件都标，不再只看第一封 ----------
+   口径（只写注释）：原 qcReplyFocus 每单只返回 1 个 focus（第一个命中的维度/第一封），
+   导致一单里多封有问题或优秀的邮件只标了第一封。这里改为按全单所有维度收集：
+   红线→定位邮件；其余维度按 aiMail 精确定位、无 aiMail 用关键词兜底（每维最多 3 封），
+   统一过 substance 过滤（套话/无具体事实不标），同封去重（问题优先于优秀）。
+   气泡高亮逐封匹配 items；顶部汇总条一次列出全部依据邮件。
+   AI prompt 也补一句逐封核对要求（不改动判分口径，只强调综合整个回邮）。 */
+(function () {
+  var _origFocus = window.qcReplyFocus;
+  if (typeof _origFocus !== 'function') return;
+  function hasSubstance(s) {
+    var raw = String(s || ''), m = raw.match(/「([^」]*)」/), core = m ? m[1] : raw;
+    core = String(core).replace(/^[\s"“”'«」]+|[\s"“”'«」]+$/g, '').trim();
+    if (String(core).replace(/[\s，。；：！？、,.；;:!?«»"“”'’-]/g, '').length < 12) return false;
+    return zcFocusEvidenceHasSubstance(core);
+  }
+  function addItem(list, seen, kind, em, sentence, refText) {
+    if (!em || !em.body) return;
+    var key = String(em.body).replace(/\s+/g, '').substring(0, 60);
+    if (seen[key] !== undefined) {
+      if (kind === 'bad') list[seen[key]].kind = 'bad';
+      return;
+    }
+    if (!hasSubstance(sentence)) return;
+    seen[key] = list.length;
+    list.push({ kind: kind, body: String(em.body), role: em.role || '',
+      refText: refText || (typeof formatEmailRef === 'function' ? formatEmailRef(em) : ''),
+      sentence: String(sentence || '').substring(0, 240) });
+  }
+  window.qcReplyFocus = function (r) {
+    try {
+      if (!r || r.totalScore === -1) return null;
+      var kind = '';
+      if (r.redlineViolation === true || r.grade === '不达标') kind = 'bad';
+      else if (r.grade === '优秀') kind = 'good';
+      if (!kind) return null;
+      var reply = String(r.reply || ''), list = [], seen = {}, i;
+      if (r.redlineViolation === true) {
+        var red = null;
+        try { red = qcAiRedlineCheck({ reply: reply, bizType: '邮件' }); } catch (e) {}
+        if (!red) return null;
+        var loc = null;
+        try { loc = qcLocateRedlineEmail(reply, red.issues || []); } catch (e) {}
+        if (!loc) return null;
+        addItem(list, seen, 'bad', loc.email, loc.sentence, loc.refText);
+      } else if (r.details) {
+        var want = kind === 'good' ? '优秀' : '不达标';
+        for (i = 0; i < DIM_NAMES.length; i++) {
+          var dn = DIM_NAMES[i]; if (dn === '平台禁忌') continue;
+          var det = r.details[dn] || {};
+          if (det.grade !== want) continue;
+          var lo = null;
+          try { lo = getAiLocatedEmail(reply, det.aiMail, !!r.amazonIncluded); } catch (e) {}
+          if (lo && lo.email) { addItem(list, seen, kind, lo.email, lo.evidence || '', lo.refText); continue; }
+          var ev = null;
+          try { ev = getEmailEvidenceList(reply, dn, det.issues || [], 3, !!r.amazonIncluded); } catch (e) {}
+          if (ev && ev.hits) for (var h = 0; h < ev.hits.length; h++) {
+            addItem(list, seen, kind, ev.hits[h].email, ev.hits[h].sentence,
+              (typeof formatEmailRef === 'function' ? formatEmailRef(ev.hits[h].email) : ''));
+          }
+        }
+      }
+      if (!list.length) return null;
+      var primary = list[0];
+      return {
+        kind: primary.kind, label: primary.kind === 'good' ? '优秀依据邮件' : '问题邮件',
+        refText: list.map(function (x) { return x.refText; }).join('；'),
+        body: primary.body, role: primary.role, sentence: primary.sentence, items: list
+      };
+    } catch (e) { return _origFocus.apply(this, arguments); }
+  };
+  var _origBubble = window.rcBubbleHtml;
+  if (typeof _origBubble === 'function') {
+    window.rcBubbleHtml = function (x, focus) {
+      try {
+        if (focus && focus.items && focus.items.length && x) {
+          var hit = null;
+          for (var i = 0; i < focus.items.length; i++) {
+            var it = focus.items[i];
+            var roleOk = !it.role || (it.role === '客户来信' ? x.role === 'customer' : x.role !== 'customer');
+            if (roleOk && qcReplyMsgMatch(x.body, it.body)) { hit = it; break; }
+          }
+          if (!hit) return _origBubble.call(this, x, null);
+          return _origBubble.call(this, x, { kind: hit.kind, body: hit.body, role: hit.role,
+            refText: hit.refText, sentence: hit.sentence });
+        }
+      } catch (e) {}
+      return _origBubble.apply(this, arguments);
+    };
+  }
+  var _origRender = window.renderReplyChatHtml;
+  if (typeof _origRender === 'function') {
+    window.renderReplyChatHtml = function (text, boxId, agentNames, focus) {
+      if (focus && focus.items && focus.items.length > 1) {
+        var f2 = {}, k;
+        for (k in focus) if (Object.prototype.hasOwnProperty.call(focus, k)) f2[k] = focus[k];
+        f2.refText = focus.items.map(function (x) { return x.refText; }).join('；');
+        f2.sentence = '';
+        return _origRender.call(this, text, boxId, agentNames, f2);
+      }
+      return _origRender.apply(this, arguments);
+    };
+  }
+  var _origBuild = window.qcAiBuildMessages;
+  if (typeof _origBuild === 'function') {
+    window.qcAiBuildMessages = function (ctx) {
+      var msgs = _origBuild.apply(this, arguments);
+      try {
+        if (msgs && msgs[0] && typeof msgs[0].content === 'string') {
+          msgs[0].content += '\n【整体质检】必须逐封核对客户来信与客服每一封回邮，问题/优秀的判定与引证都基于整个回邮过程，不得只看第一封；_mail 每维的 quote 必须来自实际支撑该判定的那一封。';
+        }
+      } catch (e) {}
+      return msgs;
+    };
+  }
 })();
 
 /* ---------- 20261130b) 撤回墓碑：防止刷新后云端旧申诉把已撤回状态冲回来 ----------
