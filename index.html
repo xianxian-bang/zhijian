@@ -454,22 +454,24 @@ table.ql-table tr:hover td { background: var(--gray-50); }
 #tab-detail .filter-line .zc-date-filter input[type=date] { width:104px; height:30px; padding:2px 4px; font-size:12px; min-width:0; }
 #tab-detail .filter-line .zc-date-filter { gap:3px; }
 /* 20261130q) 日期选完即筛选（onchange 已接）；再压缩一档，确保同一行里「批量粘贴」不被挤出屏幕。
-   口径只写注释：不换行、不新增按钮；实在放不下时整条筛选栏横向滚动，不折成第二行。 */
+   口径只写注释：不换行、不新增按钮；实在放不下时整条筛选栏横向滚动，不折成第二行。
+   20261130t) 日期框改为自动带出区间后要能显示完整日期（84px 会裁掉末位），故加宽到 92px、
+   字号降到 11.5px；同时把块间距/内边距/下拉字号各收一点，把宽度还回来，1366 宽仍能一行放下。 */
 #tab-detail .filter-bar { overflow-x:auto; overflow-y:hidden; scrollbar-width:thin; }
-#tab-detail .filter-line .fblock { gap:7px; padding:6px 8px; }
+#tab-detail .filter-line .fblock { gap:5px; padding:6px 6px; }
 #tab-detail .filter-line .filter-item label { font-size:12px; }
-#tab-detail .filter-line .filter-item select, #tab-detail .filter-line .msel-btn { min-width:66px; padding:4px 5px; font-size:12px; }
-#tab-detail .filter-line .zc-date-filter input[type=date] { width:84px; padding:2px 3px; }
+#tab-detail .filter-line .filter-item select, #tab-detail .filter-line .msel-btn { min-width:66px; padding:4px 5px; font-size:11.5px; }
+#tab-detail .filter-line .zc-date-filter input[type=date] { width:92px; padding:1px 2px; font-size:11.5px; }
 #tab-detail .fdivider { margin:0 6px; }
 #tab-detail .fops .bulk-box textarea { width:84px; }
 #tab-detail .fops .bulk-box .btn { padding:4px 6px; font-size:11.5px; }
 /* 竖线加重、加粗、贯通上下，块间有明显区隔 */
 #tab-detail .fdivider { width:3px; align-self:stretch; min-height:34px; margin:0 9px; background:var(--gray-300); border-radius:2px; }
 /* 第三块：批量粘贴在块内；导出按钮移出块外、无底色、垂直居中对齐 */
-#tab-detail .fops { flex-direction:row; align-items:center; gap:8px; margin-left:0; flex:0 0 auto; }
+#tab-detail .fops { flex-direction:row; align-items:center; gap:6px; margin-left:0; flex:0 0 auto; }
 #tab-detail .fops .bulk-box { gap:4px; }
-#tab-detail .export-row { align-self:center; gap:6px; flex:0 0 auto; margin-left:14px; }
-#tab-detail .fops .bulk-box textarea { width:120px; }
+#tab-detail .export-row { align-self:center; gap:6px; flex:0 0 auto; margin-left:8px; }
+#tab-detail .fops .bulk-box textarea { width:70px; }
 #tab-detail .fops .bulk-box label { white-space:nowrap; }
 
 </style>
@@ -4424,14 +4426,33 @@ if (typeof window._qcAiBulkCheckpoint === 'function') {
   }
 })();
 
-/* 20261130n) 质检明细日期搜索：按 r.date（区间起）与 r.dateEnd（区间止）与所选日期区间相交即命中。
-   口径只写注释，界面不显示说明。挂到 bulkMatches（renderDetailTable 唯一调用点），
-   不动 app.js；重置按钮同时清空两个日期框。 */
+/* 20261130t) 质检明细日期：默认「自动」——由数据自己带出区间，不用手填。
+   自动模式口径（只写注释，界面不显示）：
+     1) 不过滤日期，只在渲染时把「其余筛选条件命中的记录」的 date/dateEnd 取最小、最大；
+     2) 渲染结束回填到两个 date 框，于是框里显示的就是下面列表的真实日期范围；
+     3) 用户一旦手改任一日期 → 切手动模式，按 r.date（区间起）~ r.dateEnd（区间止）与所选区间相交过滤；
+     4) 点「清空/重置」→ 回到自动模式，重新带出区间。
+   捕获阶段监听 change，保证先切模式再触发页面上的 renderDetailTable。 */
 (function () {
   var _origBulk = window.bulkMatches;
   if (typeof _origBulk !== 'function') return;
+  var AUTO = true, COLLECT = null;
+
+  function isDay(s) { return /^\d{4}-\d{2}-\d{2}$/.test(s); }
+  function put(ds) {
+    if (!COLLECT || !isDay(ds)) return;
+    if (!COLLECT.mn || ds < COLLECT.mn) COLLECT.mn = ds;
+    if (!COLLECT.mx || ds > COLLECT.mx) COLLECT.mx = ds;
+  }
+
   window.bulkMatches = function (r) {
     if (!_origBulk.apply(this, arguments)) return false;
+    if (AUTO) {                       // 自动模式：只收集日期，不做日期过滤
+      var ds0 = String((r && r.date) || '').slice(0, 10);
+      var de0 = String((r && r.dateEnd) || '').slice(0, 10) || ds0;
+      put(ds0); put(de0);
+      return true;
+    }
     var from = '', to = '';
     try { from = document.getElementById('detailDateFrom').value; } catch (e) {}
     try { to = document.getElementById('detailDateTo').value; } catch (e) {}
@@ -4443,9 +4464,37 @@ if (typeof window._qcAiBulkCheckpoint === 'function') {
     if (to && ds > to) return false;       // 整段区间晚于结束日
     return true;
   };
+
+  /* 手改日期 → 手动模式（捕获阶段先于元素上的 onchange 执行） */
+  try {
+    document.addEventListener('change', function (ev) {
+      var id = ev && ev.target && ev.target.id;
+      if (id === 'detailDateFrom' || id === 'detailDateTo') { AUTO = false; COLLECT = null; }
+    }, true);
+  } catch (e) {}
+
+  var _origRender = window.renderDetailTable;
+  if (typeof _origRender === 'function') {
+    window.renderDetailTable = function () {
+      if (!AUTO) return _origRender.apply(this, arguments);
+      var box = { mn: '', mx: '' };
+      COLLECT = box;
+      var out;
+      try { out = _origRender.apply(this, arguments); } finally { COLLECT = null; }
+      try {
+        var f = document.getElementById('detailDateFrom');
+        var t = document.getElementById('detailDateTo');
+        if (f) f.value = box.mn || '';
+        if (t) t.value = box.mx || box.mn || '';
+      } catch (e) {}
+      return out;
+    };
+  }
+
   var _origReset = window.resetAllDetailFilters;
   if (typeof _origReset === 'function') {
     window.resetAllDetailFilters = function () {
+      AUTO = true; COLLECT = null;
       try { document.getElementById('detailDateFrom').value = ''; } catch (e) {}
       try { document.getElementById('detailDateTo').value = ''; } catch (e) {}
       return _origReset.apply(this, arguments);
