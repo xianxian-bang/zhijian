@@ -1588,7 +1588,9 @@ body:not(.admin-mode) #knowledgeLibraryWrap td:last-child { display: none !impor
 #detailTable th:first-child { min-width:40px; }
 #detailTable th:nth-child(5), #detailTable th:nth-child(8) { min-width:126px; }
 #detailTable th:nth-last-child(4) { min-width:104px; }
-#tab-detail .filter-line, #tab-detail .fblock, #tab-detail .export-row,
+/* 20261129f：质检明细筛选栏必须保持单行（批量粘贴块不再掉到第二行）。
+   旧规则曾把 .filter-line/.fblock 重新设为 wrap，覆盖前面的 nowrap → 角标/批量块换行。 */
+#tab-detail .export-row,
 .header-actions, .card-header, .rc-base-row, .rc-reg-row { flex-wrap:wrap; gap:8px; }
 #tab-detail .fblock { max-width:100%; }
 #tab-detail .fdivider { display:none; }
@@ -1804,6 +1806,21 @@ function showDetail(index) {
       + '<button class="btn btn-primary btn-sm" id="qcAiRerunBtn" onclick="qcAiRerunOne(' + index + ')">🤖 AI 模型重跑（仅本单）</button>'
       + (r.aiPending ? ' <button class="btn btn-outline btn-sm" onclick="qcDoubaoOpen(' + index + ')" title="免费模型判分失败时用">🟡 豆包兜底</button>' : '')
       + ' <span id="qcAiRerunStatus" style="font-size:12px;color:var(--gray-500);"></span></div>';
+  }
+  /* 20261129f：外部 AI 复核（DeepSeek / 豆包）——不需要 API Key，复制本单资料→外部重检→粘贴回填。
+     与内置盲审共用同一套 qcAiCollectContext + qcAiBuildMessages 判定依据，保证口径一致。 */
+  if (typeof zcIsAdmin === 'function' && zcIsAdmin()) {
+    html += '<div class="detail-section" id="zcExternalAiBox"><h4>外部 AI 复核（DeepSeek / 豆包）</h4>'
+      + '<div style="font-size:12px;color:var(--gray-600);line-height:1.7;margin-bottom:8px;">复制本单<b>全部资料</b>（质检标准、等级规则、档位清单、禁忌词库、适用 SOP 清单、完整回邮原文）→ 粘贴到 DeepSeek / 豆包让它按同一套标准重检 → 把回复粘贴回下方，一键回填并同步明细 / 看板 / 云端。</div>'
+      + '<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">'
+      + '<button class="btn btn-outline btn-sm" id="zcCopyExtAiBtn" onclick="zcCopyExternalAiPrompt(' + index + ')">📋 复制本单资料</button>'
+      + '<a class="btn btn-outline btn-sm" href="https://chat.deepseek.com/" target="_blank" rel="noopener">打开 DeepSeek ↗</a>'
+      + '<a class="btn btn-outline btn-sm" href="https://www.doubao.com/chat/" target="_blank" rel="noopener">打开豆包 ↗</a>'
+      + '<button class="btn btn-outline btn-sm" onclick="zcPasteExternalAi(' + index + ')">📥 读取剪贴板</button>'
+      + '<span id="zcExternalAiStatus" style="font-size:12px;color:var(--gray-500);"></span></div>'
+      + '<textarea id="zcExternalAiText" placeholder="把 DeepSeek / 豆包的质检回复整段粘贴到这里（支持 ```json 代码块和前后说明文字）" style="width:100%;box-sizing:border-box;min-height:96px;margin-top:8px;padding:8px 10px;border:1px solid var(--gray-300);border-radius:6px;font-size:12.5px;line-height:1.6;resize:vertical;"></textarea>'
+      + '<div style="margin-top:8px;"><button class="btn btn-primary btn-sm" onclick="zcApplyExternalAi(' + index + ')">✅ 应用 AI 结果</button>'
+      + ' <span style="font-size:12px;color:var(--gray-500);">已定型单也可再次粘贴覆盖；仅管理员可操作。</span></div></div>';
   }
   document.getElementById('recordModalBody').innerHTML = html;
   document.getElementById('recordModal').classList.add('show');
@@ -2633,6 +2650,132 @@ function zcNormalizeDimNames(text) {
     })(fns[i]);
   }
 })();
+
+/* ---------- 20261129f-3) 外部 AI 复核：一键复制资料 + 粘贴结果回填 ----------
+   用户把本单资料发给 DeepSeek / 豆包重新质检，再把回复贴回详情页；
+   解析直接复用内置 AI 的 qcAiBuildResultFromContent，口径（档位固定分/优秀排除/V2.0 等级）完全一致。 */
+function zcExternalAiPromptText(index) {
+  var r = results[index];
+  if (!r || typeof qcAiCollectContext !== 'function') return '';
+  var ctx = qcAiCollectContext(r);
+  var msgs = qcAiBuildMessages(ctx);
+  var parts = [];
+  parts.push('【本单信息】平台单号：' + (r.order || '-') + '\n账号：' + (r.account || '-')
+    + '\n客服：' + (r.agent || '-') + '\n日期：' + (r.date || '-')
+    + '\n请按下面的任务要求对这一单独立复核，不要参考任何系统原判分。');
+  /* 顾客来信若不在回邮原文里则单独附上，保证「复制所有信息」不漏字段 */
+  if (r.customer && String(r.reply || '').indexOf(String(r.customer).slice(0, 40)) < 0) {
+    parts.push('【顾客来信原文】\n' + r.customer);
+  }
+  for (var i = 0; i < msgs.length; i++) {
+    parts.push((msgs[i].role === 'system' ? '【任务要求与输出格式（必须严格遵守）】\n' : '') + msgs[i].content);
+  }
+  return parts.join('\n\n');
+}
+function zcExtAiStatus(msg, color) {
+  var el = document.getElementById('zcExternalAiStatus');
+  if (el) { el.textContent = msg || ''; el.style.color = color || 'var(--gray-500)'; }
+}
+function zcCopyExternalAiPrompt(index) {
+  var text = zcExternalAiPromptText(index);
+  if (!text) { showToast('未找到本单数据', 'error'); return; }
+  function done(ok) {
+    zcExtAiStatus(ok ? ('已复制 ' + text.length + ' 字，粘贴到 DeepSeek / 豆包即可') : '复制失败，请检查浏览器剪贴板权限', ok ? '#16a34a' : '#b91c1c');
+    showToast(ok ? '已复制本单全部资料，粘贴到 DeepSeek / 豆包即可' : '复制失败，请检查浏览器剪贴板权限', ok ? 'success' : 'error');
+  }
+  function fallback() {
+    try {
+      var ta = document.createElement('textarea');
+      ta.value = text; ta.style.position = 'fixed'; ta.style.top = '0'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select();
+      var ok = document.execCommand('copy');
+      document.body.removeChild(ta); return ok;
+    } catch (e) { return false; }
+  }
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(function(){ done(true); }, function(){ done(fallback()); });
+  } else done(fallback());
+}
+function zcPasteExternalAi(index) {
+  if (!navigator.clipboard || !navigator.clipboard.readText) {
+    showToast('当前浏览器不支持读取剪贴板，请直接 Ctrl+V 粘贴到下方输入框', 'error'); return;
+  }
+  navigator.clipboard.readText().then(function(t){
+    var ta = document.getElementById('zcExternalAiText');
+    if (ta) { ta.value = String(t || ''); ta.focus(); }
+    zcExtAiStatus('已读取剪贴板 ' + String(t || '').length + ' 字，确认后点「应用 AI 结果」', '#1d4ed8');
+    showToast('已读取剪贴板，确认内容后点「应用 AI 结果」', 'success');
+  }).catch(function(){
+    showToast('读取剪贴板失败，请直接 Ctrl+V 粘贴到下方输入框', 'error');
+  });
+}
+/* 本地红线硬检测优先：与内置 qcAiJudgeOne 的红线分支同口径，外部 AI 不能覆盖真实红线 */
+function zcExternalRedlineResult(r, red) {
+  var result = qcAiPendingResult(r);
+  var lines = (red.explain && red.explain.length) ? red.explain.slice() : (red.issues || []).slice();
+  var why = '【结论】该回邮触碰平台禁忌红线，整单计 0 分（其余维度不再计分）。\n【具体原因】' + lines.join('；');
+  if (red.refText) why += '\n【命中邮件】' + red.refText + (red.locatedSentence ? '：「' + String(red.locatedSentence).substring(0, 120) + '」' : '');
+  result.scores = {}; result.details = {};
+  for (var d = 0; d < DIM_NAMES.length; d++) {
+    var dn = DIM_NAMES[d];
+    result.scores[dn] = 0;
+    result.details[dn] = dn === '平台禁忌'
+      ? { score:0, grade:'不达标', issues:(red.issues || []).slice(), reason:why, aiWhy:why, aiMail:red.aiMail || null, source:'ai-redline' }
+      : { score:0, grade:'不达标', issues:['因触碰平台禁忌红线（详见「平台禁忌」维度），该维度整单计 0 分'], reason:'因触碰平台禁忌红线，整单 0 分；具体违规原因见「平台禁忌」维度。', aiWhy:'因触碰平台禁忌红线，整单 0 分；具体违规原因见「平台禁忌」维度。', source:'ai-redline' };
+  }
+  result.totalScore = 0; result.grade = '不达标';
+  result.issues = (red.issues || []).slice();
+  result.redlineViolation = true; result.redlineExplain = lines.slice();
+  result.redlineRef = red.refText || '';
+  result.aiFinalized = true; result.aiV2grade = '不达标';
+  result.aiV2why = '触碰平台禁忌红线（含敏感词库），整单0分：' + lines.join('；').substring(0, 180);
+  result.aiRedline = true; result.aiRaw = ''; result.aiPending = false;
+  result.aiJudgeModel = '本地红线硬检测';
+  return result;
+}
+function zcApplyExternalAi(index) {
+  if (typeof zcIsAdmin === 'function' && !zcIsAdmin()) { showToast('仅管理员可操作', 'error'); return; }
+  var r = results[index];
+  if (!r) { showToast('未找到本单数据', 'error'); return; }
+  var ta = document.getElementById('zcExternalAiText');
+  var txt = ta ? String(ta.value || '') : '';
+  if (!txt.trim()) { showToast('请先粘贴 DeepSeek / 豆包的质检回复', 'error'); return; }
+  var judged = null;
+  try {
+    var red = (typeof qcAiRedlineCheck === 'function') ? qcAiRedlineCheck(r) : null;
+    judged = red ? zcExternalRedlineResult(r, red)
+                 : qcAiBuildResultFromContent(r, txt, '外部AI粘贴（DeepSeek/豆包）');
+  } catch (e) {
+    var em = String((e && e.message) || e);
+    showToast('解析失败：' + em + '（请确认回复里有 QC_SCORES_JSON 那段 JSON）', 'error');
+    zcExtAiStatus('解析失败：' + em, '#b91c1c');
+    return;
+  }
+  var appealKeep = r.appeal, adjustKeep = r.appealAdjusted;
+  for (var f in judged) if (Object.prototype.hasOwnProperty.call(judged, f)) r[f] = judged[f];
+  if (appealKeep) r.appeal = appealKeep;
+  if (adjustKeep) r.appealAdjusted = adjustKeep;
+  r.aiJudgeSource = 'external-paste';
+  r.aiJudgeAt = new Date().toISOString();
+  r.externalAiReviewBy = (AUTH && AUTH.name) || '管理员';
+  delete r._zcConclusionDraft;
+  try { if (typeof zcRefreshConclusionDraft === 'function') zcRefreshConclusionDraft(r); } catch (e) {}
+  try { renderDetailTable(); } catch (e) {}
+  try { if (typeof qcSyncDashboard === 'function') qcSyncDashboard(); else renderDashboard(); } catch (e) {}
+  try { saveDataToUrl(); } catch (e) {}
+  zcExtAiStatus('回填完成：' + r.grade + ' / ' + r.totalScore + ' 分，正在同步云端…', '#16a34a');
+  showToast('外部 AI 结果已回填：' + r.grade + ' / ' + r.totalScore + ' 分，正在同步云端…', 'info');
+  try { showDetail(index); } catch (e) {}
+  try {
+    cloudSaveState().then(function(){
+      zcExtAiStatus('已同步云端：' + r.grade + ' / ' + r.totalScore + ' 分', '#16a34a');
+      showToast('已回填并同步云端', 'success');
+    }).catch(function(err){
+      zcExtAiStatus('本机已更新，云端同步失败：' + String((err && err.message) || err), '#b91c1c');
+      showToast('本机已更新，但云端同步失败，请导出备份', 'error');
+    });
+  } catch (e) {}
+}
 
 /* ---------- 20261129e-2) 一次性回填：修 5 单被空格 bug 误判的记录 ----------
    仅处理「aiRaw 含带空格维度名 + 总分57 + 流程0分」的 AI 定型单；
