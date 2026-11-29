@@ -1803,21 +1803,17 @@ function showDetail(index) {
   var _zcAppealStatus = '';
   try { _zcAppealStatus = getAppealStatus(r) || '无申诉'; } catch (e) { _zcAppealStatus = '无申诉'; }
   var _zcHasAppeal = _zcAppealStatus !== '无申诉';
-  if (_zcFailDim || _zcHasAppeal) {
+  // 【20261130c】待AI判分的单还没出最终结论，不显示申诉入口：
+  // 口径 aiPending===true 或 grade==='待AI判分' 都算待判分；已定型的单照旧按不达标/已申诉显示。
+  var _zcAiPending = !!(r.aiPending === true || String(r.grade || '') === '待AI判分');
+  if (!_zcAiPending && (_zcFailDim || _zcHasAppeal)) {
     html += '<div class="detail-section" id="detailAppealSection"><h4>申诉</h4>'
          + '<div style="margin-bottom:8px;">当前状态：' + appealStatusBadge(_zcAppealStatus) + '</div>'
          + '<button class="btn btn-outline btn-sm" id="detailAppealBtn" onclick="qcDetailAppealToggle(' + index + ')">申诉</button>'
          + '<div id="detailAppealPanel" style="display:none;margin-top:12px;"></div></div>';
   }
   // 【20261127】「判分来源」板块已隐藏（判分时间/批次/重判对比不再在详情页展示）。
-  // 【R32】详情底部：单条 AI 模型重跑（仅未定型单；已定型单永久锁定，不显示入口）
-  if (typeof isAdminMode === 'function' && isAdminMode() && !r.aiFinalized) {
-    html += '<div class="detail-section" id="qcAiRerunBox"><h4>AI 模型重跑</h4>'
-      + '<div style="font-size:12px;color:var(--gray-600);line-height:1.7;margin-bottom:8px;">对<b>当前这一单</b>单独跑一次 AI 主判分（与「质检标准 → AI 主判分」同一套判定依据：实时链接知识库＋质检标准）。判定后立即定型并同步云端；已定型单不可再跑。</div>'
-      + '<button class="btn btn-primary btn-sm" id="qcAiRerunBtn" onclick="qcAiRerunOne(' + index + ')">🤖 AI 模型重跑（仅本单）</button>'
-      + (r.aiPending ? ' <button class="btn btn-outline btn-sm" onclick="qcDoubaoOpen(' + index + ')" title="免费模型判分失败时用">🟡 豆包兜底</button>' : '')
-      + ' <span id="qcAiRerunStatus" style="font-size:12px;color:var(--gray-500);"></span></div>';
-  }
+  // 【20261130c】「AI 模型重跑（仅本单）」板块按用户要求整块删除，不再渲染；豆包兜底入口一并移除。
   /* 20261129m) 外部 AI 复核已移到「确认保存并应用结论」之前的折叠按钮，见 qcQualityResultHtml()。 */
   document.getElementById('recordModalBody').innerHTML = html;
   document.getElementById('recordModal').classList.add('show');
@@ -2059,7 +2055,15 @@ function qcDoExport() {
     /* 20261129e-1) 知识库双表表头齐平：两个 thead 行高统一、文字单行不换行（右侧多勾选列导致原本 99px vs 158px） */
     '#caseLibraryWrap thead th,#knowledgeLibraryWrap thead th{height:42px!important;min-height:42px!important;max-height:42px!important;white-space:nowrap!important;overflow:hidden!important;text-overflow:ellipsis!important;vertical-align:middle!important;line-height:1.3!important;padding:6px 10px!important;box-sizing:border-box!important;}',
     /* 20261129e-3) 提交状态提示：动画更快、字号更大、停留更久 */
-    '.toast{transition:opacity .15s ease,transform .15s ease!important;font-size:15px!important;line-height:1.5!important;max-width:min(560px,90vw)!important;box-shadow:0 8px 24px rgba(0,0,0,.18)!important;}'
+    '.toast{transition:opacity .15s ease,transform .15s ease!important;font-size:15px!important;line-height:1.5!important;max-width:min(560px,90vw)!important;box-shadow:0 8px 24px rgba(0,0,0,.18)!important;}',
+    /* 20261130c) 回邮重点邮件：由整块标黄/标红背景改为仅字体颜色区分（问题=红字，优秀=深琥珀字），保持白底简洁 */
+    '.rc-msg.rc-hl-bad .rc-bubble{background:#fff!important;border:1px solid var(--gray-200)!important;box-shadow:none!important;color:#b91c1c!important;}',
+    '.rc-msg.rc-hl-good .rc-bubble{background:#fff!important;border:1px solid var(--gray-200)!important;box-shadow:none!important;color:#b45309!important;}',
+    '.rc-hl-tag-bad{color:#b91c1c!important;background:transparent!important;border:none!important;}',
+    '.rc-hl-tag-good{color:#b45309!important;background:transparent!important;border:none!important;}',
+    '.rc-focus-bad,.rc-focus-good{background:transparent!important;border:none!important;padding-left:0!important;}',
+    '.rc-focus-bad{color:#b91c1c!important;}',
+    '.rc-focus-good{color:#b45309!important;}'
   ].join('\n');
   var st = document.createElement('style');
   st.id = 'zc20261129Style';
@@ -2561,7 +2565,7 @@ function qcQualityResultHtml(r) {
         + '<button class="btn btn-primary btn-sm" id="zcApplyBtn" onclick="zcAdminApplyConclusion(' + index + ')">✓ 确认保存并应用结论</button>'
         + '<button class="btn btn-outline btn-sm" onclick="zcResetConclusion(' + index + ')">撤销本次修改</button></div>'
         + '<div id="zcExternalAiBody" class="zc-extai-body" style="display:' + (_extOpen ? 'block' : 'none') + ';">'
-        + '<div style="font-size:12px;color:var(--gray-600);line-height:1.7;margin-bottom:8px;">复制本单<b>全部资料</b>（质检标准、等级规则、档位清单、禁忌词库、适用 SOP 清单、完整回邮原文）→ 粘贴到 DeepSeek / 豆包按同一套标准重检 → 把回复粘回下方，解析后需点「确认保存并应用结论」才生效。</div>'
+        /* 20261130c：计算口径/使用说明按用户要求隐藏（口径只在源码注释保留：复制全部资料→外部AI重检→解析后需确认保存才生效），界面不渲染 */
         + '<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">'
         + '<button type="button" class="btn btn-outline btn-sm" id="zcCopyExtAiBtn" onclick="zcCopyExternalAiPrompt(' + index + ')">📋 复制本单资料</button>'
         + '<a class="btn btn-outline btn-sm" href="https://chat.deepseek.com/" target="_blank" rel="noopener">打开 DeepSeek ↗</a>'
@@ -3338,21 +3342,22 @@ if (typeof window._qcAiBulkCheckpoint === 'function') {
   var cssId = 'zc-appeal-row-css';
   var st = document.getElementById(cssId) || document.createElement('style');
   st.id = cssId;
+  // 【20261130c】申请记录重排：删「关联质检结论」；申诉理由+申请人+提交时间合并一行；
+  // 审核说明+审核人+审核时间合并一行（仅拒绝显示审核说明）；申请人/审核人/时间用不同字体色区分。
   st.textContent = [
     '.detail-section .zc-appeal-plain{padding:10px 12px;background:#fff;border:1px solid #e2e8f0;border-radius:6px;font-size:12px;color:#334155;line-height:1.8;}',
     '.detail-section .zc-appeal-plain .zc-ap{padding:6px 10px;margin:0 0 5px;border-radius:5px;background:#f8fafc;border-left:3px solid #cbd5e1;}',
     '.detail-section .zc-appeal-plain .zc-ap:last-child{margin-bottom:0;}',
     '.detail-section .zc-appeal-plain .zc-ap b{font-weight:600;color:#475569;margin-right:6px;}',
     '.detail-section .zc-appeal-plain .zc-ap-status{background:#fff1f2;border-left-color:#fb7185;}',
-    '.detail-section .zc-appeal-plain .zc-ap-conclusion{background:#eff6ff;border-left-color:#60a5fa;}',
-    '.detail-section .zc-appeal-plain .zc-ap-reason{background:#f1f5f9;border-left-color:#94a3b8;}',
-    '.detail-section .zc-appeal-plain .zc-ap-applicant{background:#f0fdfa;border-left-color:#2dd4bf;}',
-    '.detail-section .zc-appeal-plain .zc-ap-time{background:#f8fafc;border-left-color:#cbd5e1;}',
     '.detail-section .zc-appeal-plain .zc-ap-reviewwhy{background:#fffbeb;border-left-color:#fbbf24;}',
-    '.detail-section .zc-appeal-plain .zc-ap-reviewer{background:#f5f3ff;border-left-color:#a78bfa;}',
     '.detail-section .zc-appeal-plain .zc-ap-files{background:#f0fdf4;border-left-color:#86efac;}',
     '.detail-section .zc-appeal-plain .zc-ap-actions{background:transparent;border-left-color:transparent;padding-left:0;}',
-    '.detail-section .zc-appeal-plain .zc-ap-withdraw{background:transparent;border-left-color:transparent;padding-left:0;}'
+    '.detail-section .zc-appeal-plain .zc-ap-withdraw{background:transparent;border-left-color:transparent;padding-left:0;}',
+    '.detail-section .zc-appeal-plain .zc-ap-sep{color:#94a3b8;padding:0 2px;font-weight:400;}',
+    '.detail-section .zc-appeal-plain .zc-ap-who{color:#0f766e;font-weight:700;}',
+    '.detail-section .zc-appeal-plain .zc-ap-reviewer{color:#7c3aed;font-weight:700;}',
+    '.detail-section .zc-appeal-plain .zc-ap-time{color:#2563eb;font-weight:600;}'
   ].join('');
   if (!st.parentNode) document.head.appendChild(st);
 
@@ -3395,35 +3400,49 @@ if (typeof window._qcAiBulkCheckpoint === 'function') {
           var h4 = secs[si].querySelector('h4');
           if (!h4 || String(h4.textContent).replace(/\s/g, '') !== '申请记录') continue;
           var box = h4.nextElementSibling;
-          if (!box || !box.appendChild || box.querySelector('.zc-appeal-plain')) continue;
+          if (!box || !box.appendChild) continue;
           box.removeAttribute('style');
           box.className = 'zc-appeal-plain';
-          // 按原渲染的每一行文字打颜色类，不改内容/顺序，附件与按钮 onclick 原样保留
-          for (var ci = 0; ci < box.children.length; ci++) {
-            var el = box.children[ci], t = String(el.textContent || '');
-            var cls = 'zc-ap';
-            if (t.indexOf('状态：') === 0) cls += ' zc-ap-status';
-            else if (t.indexOf('关联质检结论：') >= 0) cls += ' zc-ap-conclusion';
-            else if (t.indexOf('申诉理由：') >= 0) cls += ' zc-ap-reason';
-            else if (t.indexOf('提交时间：') >= 0) cls += ' zc-ap-time';
-            else if (t.indexOf('审核说明：') >= 0) cls += ' zc-ap-reviewwhy';
-            else if (t.indexOf('审核人：') >= 0) cls += ' zc-ap-reviewer';
-            else if (t.indexOf('附件：') >= 0) cls += ' zc-ap-files';
-            else if (el.querySelector('button.btn')) cls += ' zc-ap-actions';
-            el.className = cls;
+          /* 20261130c：完全重建「申请记录」内容，app.js 原渲染的逐行结构不再保留：
+             ① 删除「关联质检结论」行
+             ② 申诉理由 + 申请人 + 提交时间 → 一行，用 " -- " 隔开；申请人绿、时间蓝
+             ③ 审核说明 + 审核人 + 审核时间 → 一行；审核说明仅「拒绝」(申诉被拒/部分通过)时显示
+             ④ 申请人 = 实际提交申诉的账号人(submittedBy/applicant)，不再回退到本单客服 r.agent */
+          var sep = ' <span class="zc-ap-sep">--</span> ';
+          var esc = (typeof escHtml === 'function') ? escHtml : function(v){ return String(v == null ? '' : v); };
+          var fmtT = function(v){ return esc(String(v || '-').replace('T', ' ').slice(0, 19)); };
+          var applicant = a.submittedBy || a.applicant || '';   // 不再 || rr.agent
+          var status = String(a.status || '');
+          var isRejected = (status === '申诉被拒' || status === '部分通过');
+          var reviewed = !!(a.reviewer || a.reviewedAt || a.reviewReason);
+          var htmlRows = '';
+          htmlRows += '<div class="zc-ap zc-ap-status"><b>状态：</b>' + appealStatusBadge(status) + '</div>';
+          htmlRows += '<div class="zc-ap zc-ap-reason">'
+            + '<b>申诉理由：</b>' + esc(a.reason || '-')
+            + sep + '<b>申请人：</b><span class="zc-ap-who">' + esc(applicant || '-') + '</span>'
+            + sep + '<b>提交时间：</b><span class="zc-ap-time">' + fmtT(a.submittedAt) + '</span>'
+            + '</div>';
+          if (reviewed) {
+            htmlRows += '<div class="zc-ap zc-ap-reviewwhy">'
+              + (isRejected && a.reviewReason ? '<b>审核说明：</b>' + esc(a.reviewReason) + sep : '')
+              + '<b>审核人：</b><span class="zc-ap-reviewer">' + esc(a.reviewer || '-') + '</span>'
+              + sep + '<b>审核时间：</b><span class="zc-ap-time">' + fmtT(a.reviewedAt) + '</span>'
+              + '</div>';
           }
-          var applicant = a.submittedBy || a.applicant || rr.agent || '';
-          if (applicant) {
-            var reasonLine = null;
-            for (var ri = 0; ri < box.children.length; ri++) {
-              if (String(box.children[ri].textContent).indexOf('申诉理由：') >= 0) { reasonLine = box.children[ri]; break; }
+          var atts = a.attachments || [];
+          if (atts.length) {
+            htmlRows += '<div class="zc-ap zc-ap-files"><b>附件：</b>';
+            for (var ai = 0; ai < atts.length; ai++) {
+              htmlRows += '<button class="btn-link" style="margin-right:8px;" onclick="qcDetailOpenAppealAttachment(' + index + ',' + ai + ')">' + esc(atts[ai].name || ('附件' + (ai + 1))) + '</button>';
             }
-            var ap = document.createElement('div');
-            ap.className = 'zc-ap zc-ap-applicant';
-            ap.innerHTML = '<b>申请人：</b>' + escHtml(applicant);
-            if (reasonLine && reasonLine.nextSibling) box.insertBefore(ap, reasonLine.nextSibling);
-            else box.appendChild(ap);
+            htmlRows += '</div>';
           }
+          if (status === '待审核' && typeof AUTH !== 'undefined' && AUTH && AUTH.role === 'admin') {
+            htmlRows += '<div class="zc-ap zc-ap-actions">'
+              + '<button class="btn btn-success btn-sm" onclick="qcDetailAppealApproveAsk(' + index + ')">同意</button>'
+              + '<button class="btn btn-outline btn-sm" style="color:#b91c1c;border-color:#fca5a5;" onclick="zcAppealRejectAsk(' + index + ')">拒绝</button></div>';
+          }
+          box.innerHTML = htmlRows;
           // 撤回入口：未审核=申请人/管理员；已审核=管理员且机会未用完
           if (typeof window.qcCanWithdrawAppeal === 'function' && window.qcCanWithdrawAppeal(rr)) {
             var wd = document.createElement('div');
@@ -3431,6 +3450,7 @@ if (typeof window._qcAiBulkCheckpoint === 'function') {
             wd.innerHTML = '<button class="btn btn-outline btn-sm" style="color:#b45309;border-color:#f59e0b;" title="撤回后恢复到「无申诉」初始状态" onclick="qcWithdrawAppeal(' + index + ')">撤回申诉</button>';
             box.appendChild(wd);
           }
+          break;
         }
       } catch (e) {}
     };
@@ -3563,6 +3583,74 @@ if (typeof window._qcAiBulkCheckpoint === 'function') {
       return ret;
     };
   }
+})();
+
+/* ---------- 20261130d) 云端拉取增量更新：只更新真正有变化的记录 ----------
+   按用户字面诉求「不要整包更新下载，有更新的部分就更新，没有的就不更新」：
+   app.js 的 importAllData('cloud') 会把 results 整包替换，本机未上传的 UI 状态
+   （管理员结论草稿 / 外部 AI 暂存 / 改判待确认等下划线字段）会被一起冲掉。
+   本段在最内层包装 importAllData：整包替换前给每条记录留一份「变化签名 + 本机专属字段」，
+   替换后逐条比对——
+     · 签名相同 = 云端这条没变 → 保留本机专属字段，界面等同没更新；
+     · 签名不同 = 云端这条确实更新 → 采用云端版本；
+     · 不再把云端没有的记录强行补回（删除语义仍由 app.js 的墓碑机制负责）。
+   放在 9 点闸门 / 撤回墓碑之前定义，保证它们仍包在本层外面，本机待传与撤回保护不受影响。
+   口径只写注释，界面不显示说明。 */
+(function () {
+  if (typeof window.importAllData !== 'function') return;
+  var _origImport = window.importAllData;
+  // 参与「这条记录是否真的变了」判定的字段；reply 在 rawData 里，不参与
+  var SIG_FIELDS = [
+    'appeal', 'scores', 'details', 'totalScore', 'grade', 'issues',
+    'aiPending', 'aiFinalized', 'aiJudgeAt', 'aiBatch', 'aiPrev', 'aiFailReason',
+    'appealAdjusted', 'appealApprovedModules', 'aiCaseSummary',
+    'bizType', 'socType', 'orderAmount', 'fbmDefectRate', 'claimStatus',
+    'redlineViolation', 'noAgentReply', 'isAssessed'
+  ];
+  function sigOf(r) {
+    var out = [], i, v;
+    for (i = 0; i < SIG_FIELDS.length; i++) {
+      v = (r && r[SIG_FIELDS[i]] !== undefined) ? r[SIG_FIELDS[i]] : null;
+      try { out.push(JSON.stringify(v)); } catch (e) { out.push(String(v)); }
+    }
+    return out.join('|');
+  }
+  function keyOf(r) {
+    try { return getStableRecordKey(r); } catch (e) { return String((r && (r.order || r.account || r.agent)) || ''); }
+  }
+  function deep(v) { try { return JSON.parse(JSON.stringify(v)); } catch (e) { return v; } }
+
+  window.importAllData = function (data, source) {
+    if (source !== 'cloud' || typeof results === 'undefined' || !data || !data.results) {
+      return _origImport.apply(this, arguments);
+    }
+    var prev = {}, i;
+    for (i = 0; i < results.length; i++) {
+      var r = results[i], rk = keyOf(r);
+      if (!prev[rk]) prev[rk] = { sig: sigOf(r), rec: deep(r) };   // 整条快照：云端没变就整条留本机
+    }
+    var ret = _origImport.apply(this, arguments);
+    try {
+      var kept = 0;
+      for (i = 0; i < results.length; i++) {
+        var cur = results[i], ck = keyOf(cur), p = prev[ck];
+        if (!p || sigOf(cur) !== p.sig) continue;   // 云端有更新 → 用云端
+        var localRec = deep(p.rec);
+        localRec._index = i;                        // 保留本机整条（含草稿/UI 状态），只纠正索引
+        results[i] = localRec;
+        kept++;
+      }
+      // 缓存随后由 qcFetchLatestAndRefresh 用云端 d 重写；这里排在本机合并后覆盖回来
+      if (kept) setTimeout(function () {
+        try {
+          if (typeof cloudStatePayload === 'function' && typeof qcSaveCacheFromPayload === 'function') {
+            qcSaveCacheFromPayload(cloudStatePayload());
+          }
+        } catch (e) {}
+      }, 0);
+    } catch (e) {}
+    return ret;
+  };
 })();
 
 /* ---------- 20261130a) 非管理员「每日 9 点统一同步云端」闸门 ----------
