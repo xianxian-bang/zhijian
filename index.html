@@ -2866,11 +2866,16 @@ function qcAiGradeAll(testMode) {
   var status = document.getElementById('qcAiStatus');
   var resultBox = document.getElementById('qcAiResult');
   var failMsgs = [];
+  var balanceAbort = false;   // 20261129j：402 余额不足 → 整批立即中止，不再逐条重试
   var paceMs = 1500;
   function log(msg) { try { if (status) status.textContent = msg; if (resultBox) resultBox.textContent = msg + '\n' + (resultBox.textContent || '').slice(0, 1200); var p = document.getElementById('qcAiBulkStatus'); if (p) p.textContent = msg; } catch (e) {} }
   function progress() { return '（成功 ' + QC_AI_BULK.done + ' 失败 ' + QC_AI_BULK.fail + ' · 单条限速 ' + (paceMs / 1000).toFixed(1) + 's/条）'; }
   function finish(msg) {
     if (QC_AI_BULK.finished) return;
+    if (balanceAbort) {
+      msg = '⚠ AI 账户余额不足（402），本次已中止：成功 ' + QC_AI_BULK.done + ' 条，失败 ' + QC_AI_BULK.fail + ' 条。剩余单保持「待AI判分」，未写入错误结果；请到服务商控制台充值或换 Key 后重新点「AI 全量重判」。';
+      try { showToast('AI 账户余额不足（402），已中止本次判分', 'error'); } catch (e) {}
+    }
     QC_AI_BULK.finished = true;
     QC_AI_BULK.running = false;
     qcAiLockRelease();
@@ -2925,6 +2930,14 @@ function qcAiGradeAll(testMode) {
       failMsgs.push('第 ' + (k + 1) + ' 条 ' + (r.order || '-') + '：' + reason);
       QC_AI_BULK.fail++;
       r.aiPending = true; r.grade = QC_AI_PENDING_GRADE; r.totalScore = -1; r.aiFailReason = reason;
+      // 20261129j：402/余额不足是账户级问题，换模型或继续跑都不会成功 → 立即中止整批
+      if (/\b402\b|insufficient|balance|余额|欠费|billing|payment.?required/i.test(reason)) {
+        balanceAbort = true;
+        QC_AI_BULK.aborted = true;
+        log('⚠ AI 账户余额不足（402），已中止：剩余 ' + Math.max(0, total - QC_AI_BULK.cursor) + ' 条未提交，均保持「待AI判分」。请充值或换 Key 后重跑。');
+        setTimeout(worker, 0);
+        return;
+      }
       paceMs = Math.min(9000, paceMs * 2);                 // 429/失败自动退避，降低流量
       log('第 ' + (k + 1) + ' 条（' + (r.order || '-') + '）判分失败：' + reason + '；已保留待AI判分，' + (paceMs / 1000).toFixed(1) + 's 后继续' + progress());
       _qcAiBulkCheckpoint();
@@ -2936,6 +2949,39 @@ function qcAiGradeAll(testMode) {
   QC_AI_BULK.active++;
   setTimeout(worker, 60);
 }
+
+/* ---------- 20261129j) 模型候选：SiliconFlow 只用免费模型；402 余额不足不再换模型重试 ----------
+   原 app.js 的候选是 7B(免费) → GLM-4-9B(免费) → 14B(付费)，前两个失败会静默扣赠金；
+   这里显式去掉付费 14B，且把 402/insufficient balance 转成明确的账户级错误交给批量判分中止。 */
+(function(){
+  if (typeof window.qcAiCallModel !== 'function') return;
+  var _zcOldCallModel = window.qcAiCallModel;
+  window.qcAiCallModel = function(pid, key, messages, model) {
+    var prov = (typeof qcAiProvider === 'function') ? qcAiProvider() : { id: '', label: '服务商', candidates: [] };
+    var given = String(model || '').trim();
+    var list = given ? [given] : (prov.candidates || []).slice();
+    if (prov.id === 'siliconflow' && !given) {
+      list = list.filter(function(m) { return !/14B/i.test(String(m)); });
+    }
+    var idx = 0, lastErr = null;
+    function next() {
+      if (idx >= list.length) return Promise.reject(lastErr || new Error('已禁用付费模型兜底，当前没有可用模型'));
+      var m = list[idx++];
+      return _zcOldCallModel(pid, key, messages, m).catch(function(e) {
+        var msg = String((e && e.message) || e);
+        if (/\b402\b|insufficient|balance|余额|欠费|billing|payment.?required/i.test(msg)) {
+          var err = new Error('AI 账户余额不足（402）：请到「' + (prov.label || '服务商') + '」控制台充值或换 Key；已自动中止，剩余单未提交');
+          err.zcBalance = true;
+          throw err;
+        }
+        lastErr = e;
+        if (/Key 无效|401|云端资源额度/i.test(msg)) throw e;  // Key/云端故障换模型也没用
+        return next();                                        // 模型下架/限流才换下一个候选
+      });
+    }
+    return next();
+  };
+})();
 
 /* ---------- 20261129e-2) 一次性回填：修 5 单被空格 bug 误判的记录 ----------
    仅处理「aiRaw 含带空格维度名 + 总分57 + 流程0分」的 AI 定型单；
@@ -3074,26 +3120,40 @@ if (typeof window._qcAiBulkCheckpoint === 'function') {
   };
 }
 
-/* ---------- 20261129i) 申请记录：横排一行（申请理由/申请人/申请时间/申请状态/审核人/审核时间），超宽横向滑动 ----------
-   只改详情页「申请记录」展示层，不改申诉提交/审核的数据结构和权限；
-   旧数据没有 submittedBy 时回退显示本单客服，新提交会把当前登录人写进 submittedBy。 */
+/* ---------- 20261129j) 申请记录：恢复原版竖排，逐字段用浅色块区分（只改展示） ----------
+   原渲染的字段与附件/审核按钮全部保留，仅给每一行加浅色底 + 左边框；
+   申请人沿用上一版新增的 submittedBy，旧数据回退显示本单客服。 */
 (function(){
   var cssId = 'zc-appeal-row-css';
-  if (!document.getElementById(cssId)) {
-    var st = document.createElement('style');
-    st.id = cssId;
-    st.textContent = [
-      '.detail-section .zc-appeal-box{padding:10px 12px;background:#fff;border:1px solid #e2e8f0;border-radius:6px;font-size:12px;color:#334155;}',
-      '.detail-section .zc-appeal-row{display:flex;flex-wrap:nowrap;align-items:center;gap:0;overflow-x:auto;overflow-y:hidden;padding-bottom:4px;scrollbar-width:thin;}',
-      '.detail-section .zc-appeal-row>div{flex:0 0 auto;white-space:nowrap;padding:0 13px;border-right:1px solid #e2e8f0;margin-top:0!important;}',
-      '.detail-section .zc-appeal-row>div:first-child{padding-left:0;}',
-      '.detail-section .zc-appeal-row>div:last-child{border-right:0;padding-right:0;}',
-      '.detail-section .zc-appeal-row b{color:#64748b;font-weight:600;margin-right:4px;}',
-      '.detail-section .zc-appeal-row .btn-link{margin-right:6px;}'
-    ].join('');
-    document.head.appendChild(st);
+  var st = document.getElementById(cssId) || document.createElement('style');
+  st.id = cssId;
+  st.textContent = [
+    '.detail-section .zc-appeal-plain{padding:10px 12px;background:#fff;border:1px solid #e2e8f0;border-radius:6px;font-size:12px;color:#334155;line-height:1.8;}',
+    '.detail-section .zc-appeal-plain .zc-ap{padding:6px 10px;margin:0 0 5px;border-radius:5px;background:#f8fafc;border-left:3px solid #cbd5e1;}',
+    '.detail-section .zc-appeal-plain .zc-ap:last-child{margin-bottom:0;}',
+    '.detail-section .zc-appeal-plain .zc-ap b{font-weight:600;color:#475569;margin-right:6px;}',
+    '.detail-section .zc-appeal-plain .zc-ap-status{background:#fff1f2;border-left-color:#fb7185;}',
+    '.detail-section .zc-appeal-plain .zc-ap-conclusion{background:#eff6ff;border-left-color:#60a5fa;}',
+    '.detail-section .zc-appeal-plain .zc-ap-reason{background:#f1f5f9;border-left-color:#94a3b8;}',
+    '.detail-section .zc-appeal-plain .zc-ap-applicant{background:#f0fdfa;border-left-color:#2dd4bf;}',
+    '.detail-section .zc-appeal-plain .zc-ap-time{background:#f8fafc;border-left-color:#cbd5e1;}',
+    '.detail-section .zc-appeal-plain .zc-ap-reviewwhy{background:#fffbeb;border-left-color:#fbbf24;}',
+    '.detail-section .zc-appeal-plain .zc-ap-reviewer{background:#f5f3ff;border-left-color:#a78bfa;}',
+    '.detail-section .zc-appeal-plain .zc-ap-files{background:#f0fdf4;border-left-color:#86efac;}',
+    '.detail-section .zc-appeal-plain .zc-ap-actions{background:transparent;border-left-color:transparent;padding-left:0;}'
+  ].join('');
+  if (!st.parentNode) document.head.appendChild(st);
+
+  // app.js 的 normalizeAppeal 只保留白名单字段，会把 submittedBy 洗掉 → 这里补回
+  if (typeof window.normalizeAppeal === 'function') {
+    var _zcOldNormalizeAppeal = window.normalizeAppeal;
+    window.normalizeAppeal = function(appeal) {
+      var who = appeal && (appeal.submittedBy || appeal.applicant);
+      var a = _zcOldNormalizeAppeal.apply(this, arguments);
+      if (who && !a.submittedBy) a.submittedBy = who;
+      return a;
+    };
   }
-  function zcFmt(v) { v = String(v || ''); return v ? v.replace('T', ' ').slice(0, 19) : '-'; }
 
   // 新提交的申诉记录写入申请人（仅在尚未提交时写，不动已有记录）
   if (typeof window.qcDetailAppealSubmit === 'function') {
@@ -3123,28 +3183,35 @@ if (typeof window._qcAiBulkCheckpoint === 'function') {
           var h4 = secs[si].querySelector('h4');
           if (!h4 || String(h4.textContent).replace(/\s/g, '') !== '申请记录') continue;
           var box = h4.nextElementSibling;
-          if (!box || !box.appendChild || box.querySelector('.zc-appeal-row')) continue;
-          // 保留原渲染里的附件链接和同意/拒绝按钮（按钮的 onclick 依赖 index）
-          var btnHtml = '', attsHtml = '';
-          for (var ki = 0; ki < box.children.length; ki++) {
-            var ch = box.children[ki];
-            if (ch.querySelector('button.btn')) btnHtml = ch.outerHTML;
-            else if (String(ch.textContent).trim().indexOf('附件：') === 0) attsHtml = ch.outerHTML;
+          if (!box || !box.appendChild || box.querySelector('.zc-appeal-plain')) continue;
+          box.removeAttribute('style');
+          box.className = 'zc-appeal-plain';
+          // 按原渲染的每一行文字打颜色类，不改内容/顺序，附件与按钮 onclick 原样保留
+          for (var ci = 0; ci < box.children.length; ci++) {
+            var el = box.children[ci], t = String(el.textContent || '');
+            var cls = 'zc-ap';
+            if (t.indexOf('状态：') === 0) cls += ' zc-ap-status';
+            else if (t.indexOf('关联质检结论：') >= 0) cls += ' zc-ap-conclusion';
+            else if (t.indexOf('申诉理由：') >= 0) cls += ' zc-ap-reason';
+            else if (t.indexOf('提交时间：') >= 0) cls += ' zc-ap-time';
+            else if (t.indexOf('审核说明：') >= 0) cls += ' zc-ap-reviewwhy';
+            else if (t.indexOf('审核人：') >= 0) cls += ' zc-ap-reviewer';
+            else if (t.indexOf('附件：') >= 0) cls += ' zc-ap-files';
+            else if (el.querySelector('button.btn')) cls += ' zc-ap-actions';
+            el.className = cls;
           }
-          var applicant = a.submittedBy || a.applicant || rr.agent || '-';
-          var cells = [
-            '<div><b>申请理由：</b>' + escHtml(a.reason || '-') + '</div>',
-            '<div><b>申请人：</b>' + escHtml(applicant) + '</div>',
-            '<div><b>申请时间：</b>' + escHtml(zcFmt(a.submittedAt)) + '</div>',
-            '<div><b>申请状态：</b>' + (typeof appealStatusBadge === 'function' ? appealStatusBadge(a.status) : escHtml(a.status || '-')) + '</div>',
-            '<div><b>审核人：</b>' + escHtml(a.reviewer || '-') + '</div>',
-            '<div><b>审核时间：</b>' + escHtml(zcFmt(a.reviewedAt)) + '</div>'
-          ];
-          if (a.reviewReason) cells.push('<div><b>审核说明：</b>' + escHtml(a.reviewReason) + '</div>');
-          cells.push('<div><b>关联质检结论：</b>' + escHtml(rr.grade || '-') + ' · ' + (rr.totalScore == null ? '-' : rr.totalScore) + ' 分</div>');
-          if (attsHtml) cells.push(attsHtml);
-          box.className = 'zc-appeal-box';
-          box.innerHTML = '<div class="zc-appeal-row">' + cells.join('') + '</div>' + btnHtml;
+          var applicant = a.submittedBy || a.applicant || rr.agent || '';
+          if (applicant) {
+            var reasonLine = null;
+            for (var ri = 0; ri < box.children.length; ri++) {
+              if (String(box.children[ri].textContent).indexOf('申诉理由：') >= 0) { reasonLine = box.children[ri]; break; }
+            }
+            var ap = document.createElement('div');
+            ap.className = 'zc-ap zc-ap-applicant';
+            ap.innerHTML = '<b>申请人：</b>' + escHtml(applicant);
+            if (reasonLine && reasonLine.nextSibling) box.insertBefore(ap, reasonLine.nextSibling);
+            else box.appendChild(ap);
+          }
         }
       } catch (e) {}
     };
