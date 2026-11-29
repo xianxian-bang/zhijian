@@ -450,6 +450,9 @@ table.ql-table tr:hover td { background: var(--gray-50); }
 #tab-detail .filter-line .filter-item { display:flex; align-items:center; gap:4px; }
 #tab-detail .filter-line .filter-item label { margin-right:0; letter-spacing:0; }
 #tab-detail .filter-line .filter-item select, #tab-detail .filter-line .msel-btn { min-width:78px; }
+/* 20261130n) 日期搜索：紧凑单行，两个 date 输入 + 波浪号，不换行 */
+#tab-detail .filter-line .zc-date-filter input[type=date] { width:104px; height:30px; padding:2px 4px; font-size:12px; min-width:0; }
+#tab-detail .filter-line .zc-date-filter { gap:3px; }
 /* 竖线加重、加粗、贯通上下，块间有明显区隔 */
 #tab-detail .fdivider { width:3px; align-self:stretch; min-height:34px; margin:0 9px; background:var(--gray-300); border-radius:2px; }
 /* 第三块：批量粘贴在块内；导出按钮移出块外、无底色、垂直居中对齐 */
@@ -982,6 +985,7 @@ body:not(.admin-mode) #knowledgeLibraryWrap td:last-child { display: none !impor
           <div class="filter-item" style="display:none;"><label>维度：</label><select id="detailFilterDim" onchange="renderDetailTable()"><option value="">全部</option></select></div>
           <div class="filter-item"><label>申诉状态：</label><select id="detailFilterAppeal" onchange="renderDetailTable()"><option value="">全部</option><option value="无申诉">无申诉</option><option value="待审核">待审核</option><option value="部分通过">部分通过</option><option value="申诉通过">申诉通过</option><option value="申诉被拒">申诉被拒</option></select></div>
           <div class="filter-item"><label>机器人回邮：</label><select id="detailFilterRobot" onchange="renderDetailTable()"><option value="">全部</option><option value="yes">含 robot 回邮</option><option value="no">不含 robot 回邮</option></select></div>
+          <div class="filter-item zc-date-filter"><label>日期：</label><input type="date" id="detailDateFrom" onchange="renderDetailTable()" title="开始日期"><span style="color:var(--gray-400);">~</span><input type="date" id="detailDateTo" onchange="renderDetailTable()" title="结束日期"></div>
         </div>
         <span class="fdivider"></span>
         <div class="fblock fops">
@@ -2300,12 +2304,31 @@ applyAppealApprovedGrade = function(result) {
   } catch (e) {}
   return _out;
 };
+/* 20261130k) 综合判定结论里的等级措辞必须与页面总分等级一致。
+   根因：AI 在 _final 自由文本里写「本单判定为优秀」，但 _v2grade 被优秀排除（全额退款/人工首封退款方案）
+       压成「达标」，result.grade=达标；旧归一化只匹配「判定为「优秀」」带书名号的形式，
+       不带括号的「判定为优秀」原样透出 → 截图里 82分(达标) 与「本单判定为优秀」自相矛盾。
+   修正：把 final/gradeWhy 中「判定为/判为/判定/判 + 等级词」统一改写为本单实际 r.grade；
+       只改这些明确下结论的短语，不动「未达优秀」这类描述性措辞。纯展示层对齐，不改分数/等级/云端。 */
+function zcAlignConclusionWithGrade(r, cc) {
+  if (!cc || !r) return cc;
+  var g = String(r.grade || '');
+  if (g !== '优秀' && g !== '达标' && g !== '不达标') return cc;
+  var re = /(判定为|判为|判定|判)\s*([「"'']?)\s*(优秀|达标|不达标)\s*([」"'']?)/g;
+  var fix = function (s) {
+    return String(s || '').replace(re, function (m, p1, p2, p3, p4) { return p1 + p2 + g + p4; });
+  };
+  if (cc.final) cc.final = fix(cc.final);
+  if (cc.gradeWhy) cc.gradeWhy = fix(cc.gradeWhy);
+  return cc;
+}
 function zcRefreshConclusionDraft(r) {
   var d = r._zcConclusionDraft;
   if (!d) {
     var cc = null;
     if (r.aiCaseSummary && (r.aiCaseSummary.reply || r.aiCaseSummary.gradeWhy || r.aiCaseSummary.final)) cc = r.aiCaseSummary;
     else if (typeof qcBuildCaseConclusion === 'function') { try { cc = qcBuildCaseConclusion(r); } catch (e) {} }
+    zcAlignConclusionWithGrade(r, cc);
     d = { reply: (cc && cc.reply) || '', gradeWhy: (cc && cc.gradeWhy) || '', final: (cc && cc.final) || '' };
     r._zcConclusionDraft = d;
   }
@@ -2557,8 +2580,8 @@ function qcQualityResultHtml(r) {
   html += '</tbody></table>';
   var _cc = null;
   if (admin) { zcRefreshConclusionDraft(r); _cc = r._zcConclusionDraft; }
-  else if (r.aiCaseSummary && (r.aiCaseSummary.reply || r.aiCaseSummary.gradeWhy || r.aiCaseSummary.final)) _cc = r.aiCaseSummary;
-  else if (typeof qcBuildCaseConclusion === 'function') { try { _cc = qcBuildCaseConclusion(r); } catch (e) { _cc = null; } }
+  else if (r.aiCaseSummary && (r.aiCaseSummary.reply || r.aiCaseSummary.gradeWhy || r.aiCaseSummary.final)) { _cc = r.aiCaseSummary; zcAlignConclusionWithGrade(r, _cc); }
+  else if (typeof qcBuildCaseConclusion === 'function') { try { _cc = qcBuildCaseConclusion(r); zcAlignConclusionWithGrade(r, _cc); } catch (e) { _cc = null; } }
   if (_cc && (_cc.reply || _cc.gradeWhy || _cc.final)) {
     html += '<div class="detail-section zc-conc-edit-area" style="margin-top:12px;">'
       + '<div style="font-weight:700;color:#1e293b;margin-bottom:10px;font-size:14px;">综合判定结论</div>';
@@ -2590,6 +2613,7 @@ function qcQualityResultHtml(r) {
         + '<textarea id="zcExternalAiText" placeholder="把 DeepSeek / 豆包的质检回复整段粘贴到这里（支持 ```json 代码块和前后说明文字）" style="width:100%;box-sizing:border-box;min-height:96px;margin-top:8px;padding:8px 10px;border:1px solid var(--gray-300);border-radius:6px;font-size:12.5px;line-height:1.6;resize:vertical;"></textarea>'
         + '<div style="margin-top:8px;"><button type="button" class="btn btn-outline btn-sm" onclick="zcApplyExternalAi(' + index + ')">✅ 应用 AI 结果</button>'
         + '<span class="zc-extai-pending" id="zcExtAiPending">' + (r._zcExternalAiDraft ? '已暂存，待点「确认保存并应用结论」生效' : '') + '</span></div>'
+        + zcExtAiDraftPreviewHtml(r)
         + '</div></div>';
     } else {
       if (_cc.reply) html += '<div style="margin-bottom:8px;"><span style="font-weight:700;color:#1e293b;">回邮概况：</span>' + escHtml(_cc.reply) + '</div>';
@@ -2847,6 +2871,36 @@ function zcExternalRedlineResult(r, red) {
   result.aiJudgeModel = '本地红线硬检测';
   return result;
 }
+/* 20261130l) 外部 AI 结果「先看分数 + 综合判定结论」：解析暂存后把 AI 自己判的六维分数/等级/总分
+   与回邮概况、判级依据、最终结论显式预览出来，管理员核对后仍必须点「确认保存并应用结论」才落盘同步；
+   这里只读 r._zcExternalAiDraft，不碰主数据、不重绘明细/看板、不写云端。 */
+function zcExtAiDraftPreviewHtml(r) {
+  var d = r && r._zcExternalAiDraft;
+  if (!d) return '';
+  var h = '<div class="zc-extai-preview" id="zcExtAiDraftPreview" style="margin-top:10px;padding:10px 12px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:6px;">'
+    + '<div style="font-weight:700;color:#334155;margin-bottom:6px;font-size:12.5px;">AI 判分预览（尚未生效）</div>'
+    + '<table class="data-table" style="font-size:12px;"><thead><tr><th>维度</th><th>得分</th><th>等级</th></tr></thead><tbody>';
+  try {
+    var dims = (typeof DIM_NAMES !== 'undefined') ? DIM_NAMES : [];
+    for (var i = 0; i < dims.length; i++) {
+      var dn = dims[i]; if (dn === '平台禁忌') continue;
+      var sc = (d.scores && d.scores[dn] != null) ? d.scores[dn] : ((d.details && d.details[dn] && d.details[dn].score) || '-');
+      var gr = (d.details && d.details[dn] && d.details[dn].grade) || '-';
+      var cls = gr === '优秀' ? 'score-excellent' : (gr === '达标' ? 'score-pass' : (gr === '不达标' ? 'score-fail' : 'score-na'));
+      h += '<tr><td>' + escHtml(dn) + '</td><td>' + escHtml(String(sc)) + '</td><td><span class="score-badge ' + cls + '">' + escHtml(String(gr)) + '</span></td></tr>';
+    }
+  } catch (e) {}
+  var tg = String(d.grade || '-'), tt = (d.totalScore == null ? '-' : d.totalScore + ' 分');
+  var tcls = tg === '优秀' ? 'score-excellent' : (tg === '达标' ? 'score-pass' : (tg === '不达标' ? 'score-fail' : 'score-na'));
+  h += '<tr style="background:var(--gray-50);font-weight:700;"><td>总分</td><td><span class="score-badge ' + tcls + '">' + escHtml(tt) + '</span></td>'
+    + '<td><span class="score-badge ' + tcls + '">' + escHtml(tg) + '</span></td></tr></tbody></table>';
+  var cs = d.aiCaseSummary || {};
+  if (cs.reply) h += '<div style="margin-top:8px;"><b>回邮概况：</b>' + escHtml(cs.reply) + '</div>';
+  if (cs.gradeWhy) h += '<div style="margin-top:6px;"><b>为什么判「' + escHtml(tg) + '」：</b>' + escHtml(cs.gradeWhy) + '</div>';
+  if (cs.final) h += '<div style="margin-top:6px;"><b>最终结论：</b>' + escHtml(cs.final) + '</div>';
+  h += '<div style="margin-top:8px;color:#b45309;">以上为 AI 预览结果，只有点了「✓ 确认保存并应用结论」才会真正生效并同步。</div></div>';
+  return h;
+}
 function zcApplyExternalAi(index) {
   if (typeof zcIsAdmin === 'function' && !zcIsAdmin()) { showToast('仅管理员可操作', 'error'); return; }
   var r = results[index];
@@ -2873,6 +2927,8 @@ function zcApplyExternalAi(index) {
     if (judged.aiCaseSummary) {
       if (!r._zcConclusionDraft) zcRefreshConclusionDraft(r);
       var _cs = judged.aiCaseSummary;
+      // 20261130k) AI 原文的等级措辞按它自己判定的等级对齐，避免暂存预览就出现「判定为优秀/实际达标」矛盾
+      zcAlignConclusionWithGrade({ grade: judged.grade }, _cs);
       if (_cs.reply) { r._zcConclusionDraft.reply = _cs.reply; var _t1 = document.getElementById('zcConcReply'); if (_t1) _t1.value = _cs.reply; }
       if (_cs.gradeWhy) { r._zcConclusionDraft.gradeWhy = _cs.gradeWhy; var _t2 = document.getElementById('zcConcWhy'); if (_t2) _t2.value = _cs.gradeWhy; }
       if (_cs.final) { r._zcConclusionDraft.final = _cs.final; var _t3 = document.getElementById('zcConcFinal'); if (_t3) _t3.value = _cs.final; }
@@ -2880,8 +2936,11 @@ function zcApplyExternalAi(index) {
   } catch (e) {}
   var _pend = document.getElementById('zcExtAiPending');
   if (_pend) _pend.textContent = '已解析：' + (judged.grade || '-') + ' / ' + (judged.totalScore == null ? '-' : judged.totalScore) + ' 分，待点「确认保存并应用结论」生效';
-  zcExtAiStatus('已解析，尚未生效；请点下方「确认保存并应用结论」', '#b45309');
-  showToast('AI 结果已暂存，点「确认保存并应用结论」后才生效', 'info');
+  // 20261130l) 立即把分数 + 综合判定结论预览渲染出来（只读预览，不改主数据/不写云端）
+  var _pv = document.getElementById('zcExtAiDraftPreview');
+  if (_pv) _pv.outerHTML = zcExtAiDraftPreviewHtml(r);
+  zcExtAiStatus('已解析，尚未生效；请先核对上方预览，再点「确认保存并应用结论」', '#b45309');
+  showToast('AI 结果已暂存，请先核对分数与结论预览，点「确认保存并应用结论」后才生效', 'info');
 }
 
 /* ---------- 20261129g-1) 重点邮件标记：只有定位到具体事实邮件才标 ----------
@@ -4156,6 +4215,200 @@ if (typeof window._qcAiBulkCheckpoint === 'function') {
           }
         }
       } catch (e) {}
+      return ret;
+    };
+  }
+})();
+</script>
+
+<script>
+/* 20261130m) 影刀（RPA）元素抓取支持：给全部按钮/可点击控件补稳定 id + data-qc-label，
+   影刀即可按 id 或文本抓取。只补没有 id 的元素；已有 id（zcApplyBtn 等）保留不动，避免打断既有选择器。
+   纯属性补充，不改结构/文本/事件；用 MutationObserver 覆盖动态重绘的按钮，120ms 防抖。 */
+(function () {
+  function labelOf(el) {
+    var t = String(el.innerText || el.textContent || el.value || '').replace(/\s+/g, ' ').trim();
+    if (!t && el.getAttribute('title')) t = String(el.getAttribute('title')).trim();
+    if (!t && el.getAttribute('onclick')) t = String(el.getAttribute('onclick')).trim();
+    return t.slice(0, 40);
+  }
+  function slug(t) {
+    return String(t).replace(/[^0-9A-Za-z\u4e00-\u9fa5]/g, '').slice(0, 18) || 'btn';
+  }
+  function stamp() {
+    var nodes = document.querySelectorAll('button, a.btn, .btn-link, .clickable, [onclick]');
+    var seen = Object.create(null);
+    for (var i = 0; i < nodes.length; i++) {
+      var el = nodes[i];
+      try {
+        var lab = labelOf(el);
+        el.setAttribute('data-qc-label', lab);
+        el.setAttribute('data-qc-capture', '1');
+        if (!el.id) {
+          var base = 'qcbtn_' + slug(lab);
+          var n = seen[base] = (seen[base] || 0) + 1;
+          el.id = base + '_' + n;
+        }
+      } catch (e) {}
+    }
+  }
+  stamp();
+  var timer = null;
+  try {
+    var mo = new MutationObserver(function () {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(stamp, 120);
+    });
+    mo.observe(document.body, { childList: true, subtree: true });
+  } catch (e) {}
+  window.zcRpaStamp = stamp;
+})();
+
+/* 20261130o) 知识库「超 3 个月未运用自动删除」（出口流量防护，口径只写注释，界面不显示）：
+   ① 运用 = 判分时 getKnowledgeMatches 真的命中该条知识（这是 app.js 唯一的知识运用入口）。
+      命中就把 id + 当天日期写进本机 localStorage 映射 qc_kb_used_v1（只写日期，一天最多一次写，避免频繁 IO）。
+   ② 清理 = 每日自动清理（zcAutoCleanup）里调用 zcKbExpireSweep()：
+      以 max(最后运用日, updatedAt, createdAt) 为基准，超过 90 天的知识条目自动删除（写墓碑防复活）；
+      基线取 updatedAt/createdAt，意味着「3 个月没改过、也没被命中过」的老知识会被清掉。
+      只删 KNOWLEDGE_BASE 里的知识条目；文件夹、质检标准、等级规则、results/rawData 一律不动。
+   ③ 删除后走现有 qcKbCloudSave 把小行同步云端（qc_kb 约 99KB，不是 4MB 主包），
+      只有真删了条目才保存，无冗余零请求。 */
+(function () {
+  var USED_KEY = 'qc_kb_used_v1', EXPIRE_DAYS = 90;
+  function loadUsed() { try { return JSON.parse(localStorage.getItem(USED_KEY) || '{}') || {}; } catch (e) { return {}; } }
+  function today() { var d = new Date(); return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }
+
+  // ① 运用打点：包住 getKnowledgeMatches，命中即记今天的日期
+  var _origGetKm = window.getKnowledgeMatches;
+  if (typeof _origGetKm === 'function') {
+    window.getKnowledgeMatches = function () {
+      var hits = _origGetKm.apply(this, arguments);
+      try {
+        if (hits && hits.length) {
+          var m = loadUsed(), t = today(), changed = false;
+          for (var i = 0; i < hits.length; i++) {
+            var id = hits[i] && hits[i].id;
+            if (id && m[id] !== t) { m[id] = t; changed = true; }
+          }
+          if (changed) localStorage.setItem(USED_KEY, JSON.stringify(m));
+        }
+      } catch (e) {}
+      return hits;
+    };
+  }
+
+  // ② 过期清理：返回删除条数；由 zcAutoCleanup 每天调一次
+  window.zcKbExpireSweep = function () {
+    var removed = 0;
+    try {
+      if (typeof KNOWLEDGE_BASE === 'undefined' || !Array.isArray(KNOWLEDGE_BASE)) return 0;
+      var used = loadUsed(), cut = Date.now() - EXPIRE_DAYS * 86400000, keep = [], dropped = [];
+      for (var i = 0; i < KNOWLEDGE_BASE.length; i++) {
+        var k = KNOWLEDGE_BASE[i];
+        var last = used[k.id] || k.updatedAt || k.createdAt || '';
+        var ts = String(last).length === 10 ? new Date(String(last) + 'T00:00:00').getTime() : new Date(last).getTime();
+        if (last && !isNaN(ts) && ts < cut) { dropped.push(k.id); removed++; }
+        else keep.push(k);
+      }
+      if (!removed) return 0;
+      for (var j = 0; j < dropped.length; j++) {
+        try { if (typeof qcKbMarkDeleted === 'function') qcKbMarkDeleted(dropped[j]); } catch (e) {}
+        try { delete used[dropped[j]]; } catch (e) {}
+      }
+      KNOWLEDGE_BASE = keep;
+      try { localStorage.setItem(USED_KEY, JSON.stringify(used)); } catch (e) {}
+      try { if (typeof qcPersistKbLocal === 'function') qcPersistKbLocal(); } catch (e) {}
+      try { if (typeof renderKnowledgeBase === 'function') renderKnowledgeBase(); } catch (e) {}
+      try { if (typeof qcKbCloudSave === 'function') qcKbCloudSave(); } catch (e) {}
+    } catch (e) {}
+    return removed;
+  };
+
+  // 挂到每日清理：包住 zcAutoCleanup，把知识过期数加进去（zcAutoCleanup 在前面的脚本已定义）
+  var _origClean = window.zcAutoCleanup;
+  if (typeof _origClean === 'function') {
+    window.zcAutoCleanup = function () {
+      var p = _origClean.apply(this, arguments);
+      try {
+        var extra = window.zcKbExpireSweep();
+        return Promise.resolve(p).then(function (n) { return (Number(n) || 0) + (extra || 0); });
+      } catch (e) { return p; }
+    };
+  }
+})();
+
+/* 20261130n) 质检明细日期搜索：按 r.date（区间起）与 r.dateEnd（区间止）与所选日期区间相交即命中。
+   口径只写注释，界面不显示说明。挂到 bulkMatches（renderDetailTable 唯一调用点），
+   不动 app.js；重置按钮同时清空两个日期框。 */
+(function () {
+  var _origBulk = window.bulkMatches;
+  if (typeof _origBulk !== 'function') return;
+  window.bulkMatches = function (r) {
+    if (!_origBulk.apply(this, arguments)) return false;
+    var from = '', to = '';
+    try { from = document.getElementById('detailDateFrom').value; } catch (e) {}
+    try { to = document.getElementById('detailDateTo').value; } catch (e) {}
+    if (!from && !to) return true;
+    var ds = String((r && r.date) || '').slice(0, 10);
+    var de = String((r && r.dateEnd) || ds).slice(0, 10) || ds;
+    if (!ds) return false;
+    if (from && de < from) return false;   // 整段区间早于起始日
+    if (to && ds > to) return false;       // 整段区间晚于结束日
+    return true;
+  };
+  var _origReset = window.resetAllDetailFilters;
+  if (typeof _origReset === 'function') {
+    window.resetAllDetailFilters = function () {
+      try { document.getElementById('detailDateFrom').value = ''; } catch (e) {}
+      try { document.getElementById('detailDateTo').value = ''; } catch (e) {}
+      return _origReset.apply(this, arguments);
+    };
+  }
+})();
+
+/* 20261130p) 快照优先 + 短时免拉取（出口流量防护；口径只写注释，界面不显示说明）：
+   现状：DOMContentLoaded 已经 qcLoadCacheFast() 先渲染本机快照，60ms 后再updated_at探针决定是否全量。
+   问题：反复刷新 / 短时间内多次打开，每次探针只要 updated_at 有变化就再下 2.5MB；
+        而 updated_at 会被任何设备的写操作刷新，导致「看起来每次都全量拉取」。
+   改法：记住最近一次「云端整包成功落地」的时间（qc_boot_snap_at_v1）。
+        5 分钟内有本机快照时，开机自动拉取（非 force）直接跳过整包下载，界面照常显示快照；
+        手动「🔄 强制同步」走 force=true 不受影响，今天的 9 点闸门上传也不受影响。
+        用户/申诉等小行照常读，只省 main 大包。5 分钟后恢复原探针逻辑，保证跨设备更新仍能进来。 */
+(function () {
+  var GRACE_MS = 5 * 60 * 1000, KEY = 'qc_boot_snap_at_v1';
+  function grace() {
+    try {
+      var t = Number(localStorage.getItem(KEY) || 0);
+      return !!localStorage.getItem('qc_dashboard_cache_v2') && t > 0 && (Date.now() - t) < GRACE_MS;
+    } catch (e) { return false; }
+  }
+  var _origFetch = window.qcFetchLatestAndRefresh;
+  if (typeof _origFetch === 'function') {
+    window.qcFetchLatestAndRefresh = function (force) {
+      if (!force && grace()) {
+        try { setCloudStatus('已显示本机快照 · 5 分钟内不重复下载云端', 'var(--success)'); } catch (e) {}
+        return Promise.resolve(false);
+      }
+      return _origFetch.apply(this, arguments);
+    };
+  }
+  var _origLoad = window.cloudLoadState;
+  if (typeof _origLoad === 'function') {
+    window.cloudLoadState = function () {
+      if (grace()) {
+        try { if (typeof qcCloudLoadUsers === 'function') qcCloudLoadUsers(); } catch (e) {}
+        try { if (typeof qcCloudLoadAppealReads === 'function') qcCloudLoadAppealReads(); } catch (e) {}
+        try { setCloudStatus('已显示本机快照 · 5 分钟内不重复下载云端', 'var(--success)'); } catch (e) {}
+        return Promise.resolve();
+      }
+      return _origLoad.apply(this, arguments);
+    };
+  }
+  var _origImport = window.importAllData;
+  if (typeof _origImport === 'function') {
+    window.importAllData = function (data, source) {
+      var ret = _origImport.apply(this, arguments);
+      if (source === 'cloud') { try { localStorage.setItem(KEY, String(Date.now())); } catch (e) {} }
       return ret;
     };
   }
