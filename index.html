@@ -1994,7 +1994,7 @@ function qcDoExport() {
     '.zc-conc-block{margin-bottom:10px;}',
     '.zc-conc-label{display:block;font-weight:700;color:#1e293b;font-size:13px;margin-bottom:5px;}',
     '.zc-conc-edit-area{background:#fff!important;border:1px solid var(--gray-200)!important;padding:12px 14px!important;}',
-    '.zc-conc-edit-area textarea{width:100%!important;box-sizing:border-box!important;min-height:86px!important;padding:9px 11px!important;border:1px solid #cbd5e1!important;border-radius:6px!important;font-size:13px!important;line-height:1.75!important;resize:vertical!important;margin-top:0!important;background:#fff!important;color:#334155!important;}',
+    '.zc-conc-edit-area textarea{width:100%!important;box-sizing:border-box!important;min-height:44px!important;padding:6px 10px!important;border:1px solid #cbd5e1!important;border-radius:6px!important;font-size:13px!important;line-height:1.6!important;resize:vertical!important;margin-top:0!important;background:#fff!important;color:#334155!important;}',
     '.zc-admin-hint{font-size:11px;color:#b45309;}',
     /* 需求4) 质检明细分页栏 */
     '.zc-pager{display:flex;align-items:center;justify-content:center;gap:10px;padding:10px 0 2px;font-size:12px;color:var(--gray-600);}',
@@ -2021,7 +2021,16 @@ function qcDoExport() {
     '.zc-redline-reason label{display:block;font-weight:700;color:#9a3412;font-size:13px;margin-bottom:6px;}',
     '.zc-redline-reason input[type=text]{width:100%!important;box-sizing:border-box!important;padding:8px 10px!important;border:1px solid #fdba74!important;border-radius:5px!important;font-size:13px!important;background:#fff!important;color:#334155!important;}',
     '.zc-redline-reason .zc-rl-hint{font-size:11px;color:#b45309;margin-top:5px;line-height:1.5;}',
-    '.zc-rl-log{margin-top:6px;padding:6px 9px;background:#fef2f2;border:1px solid #fecaca;border-radius:5px;font-size:12px;color:#991b1b;line-height:1.6;}'
+    '.zc-rl-log{margin-top:6px;padding:6px 9px;background:#fef2f2;border:1px solid #fecaca;border-radius:5px;font-size:12px;color:#991b1b;line-height:1.6;}',
+    /* 20261129d-1) 顶部头部 + tab + 搜索栏固定（!important 覆盖 media 里的 relative/static） */
+    /* 关键：overflow-x:hidden 会让 body 成为滚动容器从而使 sticky 失效，改用 clip 不创建滚动容器 */
+    'html,body{overflow-x:clip!important;}',
+    '.header{position:sticky!important;top:0!important;z-index:120!important;}',
+    '.tab-nav{position:sticky!important;z-index:119!important;}',
+    '.tab-content .filter-bar{position:sticky!important;z-index:110!important;background:#fff!important;border-radius:0 0 var(--radius) var(--radius);box-shadow:0 2px 6px rgba(0,0,0,.06);}',
+    /* 20261129d-3) 质检知识库双表表头齐平：两卡 header 统一高度 */
+    '.knowledge-grid .card-header{min-height:92px!important;align-items:center!important;}',
+    '.knowledge-grid .card-header>div{flex:1;min-width:0;}'
   ].join('\n');
   var st = document.createElement('style');
   st.id = 'zc20261129Style';
@@ -2473,6 +2482,27 @@ function zcDetailPageGo(p) {
   var wrap = document.querySelector('#detailTable');
   if (wrap && wrap.parentElement) wrap.parentElement.scrollTop = 0;
 }
+
+/* ---------- 20261129d-1) 头部/tab/搜索栏 sticky 偏移计算 ---------- */
+function zcFixStickyOffsets() {
+  var h = document.querySelector('.header');
+  var t = document.querySelector('.tab-nav');
+  var hh = h ? Math.round(h.getBoundingClientRect().height) : 60;
+  var th = t ? Math.round(t.getBoundingClientRect().height) : 55;
+  if (t) t.style.top = hh + 'px';
+  var bars = document.querySelectorAll('.tab-content .filter-bar');
+  for (var i = 0; i < bars.length; i++) {
+    bars[i].style.top = (hh + th) + 'px';
+  }
+  document.documentElement.style.setProperty('--zc-sticky-top', (hh + th) + 'px');
+}
+(function(){
+  function run(){ try{ zcFixStickyOffsets(); }catch(e){} }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function(){ setTimeout(run, 50); });
+  else setTimeout(run, 50);
+  window.addEventListener('load', function(){ setTimeout(run, 200); });
+  window.addEventListener('resize', run);
+})();
 </script>
 
 </body>
