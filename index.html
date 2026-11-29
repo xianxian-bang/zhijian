@@ -2863,6 +2863,8 @@ function qcAiGradeAll(testMode) {
   var total = targets.length;
   QC_AI_BULK = { running: true, aborted: false, done: 0, fail: 0, skip: 0, total: total, cursor: 0, active: 0, conc: conc, finished: false, batch: batchId };
   _qcAiBulkSavedAt = 0;
+  // 20261129l：开跑即建本地进度快照（仅本机，不产生云端/出口流量）
+  try { if (typeof window.zcAiProgressBegin === 'function') window.zcAiProgressBegin(batchId, total, !!QC_AI_TEST_RERUN); } catch (e) {}
   var status = document.getElementById('qcAiStatus');
   var resultBox = document.getElementById('qcAiResult');
   var failMsgs = [];
@@ -2878,6 +2880,8 @@ function qcAiGradeAll(testMode) {
     }
     QC_AI_BULK.finished = true;
     QC_AI_BULK.running = false;
+    // 20261129l：正常收尾 → 快照转为批次档案，刷新后不再当"执行中"恢复
+    try { if (typeof window.zcAiProgressEnd === 'function') window.zcAiProgressEnd(balanceAbort ? 'balance' : (QC_AI_BULK.aborted ? 'stopped' : 'done')); } catch (e) {}
     qcAiLockRelease();
     QC_AI_TEST_RERUN = false;
     log(msg);
@@ -2923,6 +2927,8 @@ function qcAiGradeAll(testMode) {
       if (typeof normalizeResultAppeal === 'function') { try { normalizeResultAppeal(r); } catch (e) {} }
       QC_AI_BULK.done++;
       paceMs = Math.max(1500, Math.round(paceMs * 0.8));  // 连续成功逐步回到基础间隔
+      // 20261129l：每条成功立即写本机进度快照（订单级增量，不打包整库、不发网络请求）
+      try { if (typeof window.zcAiProgressRecord === 'function') window.zcAiProgressRecord(r); } catch (e) {}
       _qcAiBulkCheckpoint();
       setTimeout(worker, paceMs);
     }).catch(function(e) {
@@ -2930,6 +2936,7 @@ function qcAiGradeAll(testMode) {
       failMsgs.push('第 ' + (k + 1) + ' 条 ' + (r.order || '-') + '：' + reason);
       QC_AI_BULK.fail++;
       r.aiPending = true; r.grade = QC_AI_PENDING_GRADE; r.totalScore = -1; r.aiFailReason = reason;
+      try { if (typeof window.zcAiProgressFail === 'function') window.zcAiProgressFail(r, reason); } catch (e) {}
       // 20261129j：402/余额不足是账户级问题，换模型或继续跑都不会成功 → 立即中止整批
       if (/\b402\b|insufficient|balance|余额|欠费|billing|payment.?required/i.test(reason)) {
         balanceAbort = true;
@@ -3095,8 +3102,15 @@ function zcUpdateAiLiveStat(){
     : '<b style="color:#0f766e;">○ 当前未在判分</b>（需管理员手动点「AI 全量重判」或「测试重跑」启动，不会自动跑）';
   var lastBatch = '';
   try { lastBatch = localStorage.getItem('qc_ai_last_batch_v1') || ''; } catch (e) {}
+  // 20261129l：刷新中断的批次要留下记录，不能只剩一句"当前未在判分"
+  var resume = (typeof window !== 'undefined' && window.zcAiResumeInfo) ? window.zcAiResumeInfo : null;
+  var tail = '';
+  if (resume) {
+    tail = '<br><span style="color:#b45309;">⚠ 批次 ' + escHtml(resume.batch) + ' 在判分中被刷新中断：已恢复 <b>' + resume.recovered
+      + '</b> 条并补传云端；剩余 ' + Math.max(0, resume.total - resume.done) + ' 条仍待AI判分，请重新点「🚀 AI 全量重判」接着跑（不会自动跑）。</span>';
+  }
   el.innerHTML = head + '　｜　待AI判分 <b>' + pending + '</b> 条' + (failed ? '（其中判分失败 ' + failed + ' 条，原因见明细「待AI判分」单的详情页）' : '')
-    + '　｜　已定型 <b>' + finalized + '</b> 条' + (lastBatch ? '　｜　最近批次 ' + escHtml(lastBatch) : '');
+    + '　｜　已定型 <b>' + finalized + '</b> 条' + (lastBatch ? '　｜　最近批次 ' + escHtml(lastBatch) : '') + tail;
 }
 (function(){
   zcUpdateAiLiveStat();
@@ -3119,6 +3133,118 @@ if (typeof window._qcAiBulkCheckpoint === 'function') {
     } catch (e) {}
   };
 }
+
+/* ---------- 20261129l) 判分中断保护：刷新不丢已判结果、保留执行记录、恢复后补传 ----------
+   只增加"进度持久化 + 刷新恢复"，不改判分口径/限速/云端节流：
+   ① 每条判完/失败立即写订单级增量快照到 localStorage（纯本机，零出口流量）；
+      云端写入仍保持每 50 条一次 + 收尾一次，不因本改动增加网络请求。
+   ② 刷新后若快照仍是 running：把已判结果按订单号并回 results（不碰申诉、不碰未判单），
+      只上传一次；运行记录显示"被刷新中断 + 已恢复 N 条"，不再显示"当前未在判分"。
+   ③ 正常完成/中止把快照转为档案（最近 10 批），刷新不会重复恢复；未判单仍是待AI判分，
+      由管理员重新点「AI 全量重判」接着跑。 */
+(function(){
+  var KEY = 'qc_ai_resume_v1', HIST = 'qc_ai_resume_history_v1';
+  var AI_FIELDS = ['grade','totalScore','scores','details','issues','aiV2why','aiV2grade','aiRaw',
+    'aiBatch','aiJudgeAt','aiJudgeModel','aiFinalized','aiPending','aiPrev','aiFailReason',
+    'redlineViolation','redlineExplain','redlineRef','aiRedline','appealAdjusted'];
+  function read(){ try { var s = JSON.parse(localStorage.getItem(KEY) || 'null'); return (s && typeof s === 'object') ? s : null; } catch(e){ return null; } }
+  function write(s){ try { localStorage.setItem(KEY, JSON.stringify(s)); return true; } catch(e){ try { console.warn('[QC] 判分进度快照写入失败（本机存储空间不足）'); } catch(e2){} return false; } }
+  function archive(s){
+    try {
+      var arr = JSON.parse(localStorage.getItem(HIST) || '[]');
+      if (!Array.isArray(arr)) arr = [];
+      arr.unshift({ batch:s.batch, at:s.at, endedAt:s.endedAt || Date.now(), total:s.total,
+        done:s.done, fail:s.fail, endReason:s.endReason || (s.interrupted ? 'refreshed' : 'interrupted') });
+      localStorage.setItem(HIST, JSON.stringify(arr.slice(0, 10)));
+    } catch(e){}
+  }
+  function snapFields(r){
+    var item = { order: String((r && r.order) || '') };
+    for (var i = 0; i < AI_FIELDS.length; i++) {
+      var f = AI_FIELDS[i];
+      if (!r || !Object.prototype.hasOwnProperty.call(r, f)) continue;
+      try { item[f] = JSON.parse(JSON.stringify(r[f])); } catch(e){ item[f] = r[f]; }
+    }
+    return item;
+  }
+  function bulkCount(){
+    var b = (typeof QC_AI_BULK !== 'undefined' && QC_AI_BULK) ? QC_AI_BULK : null;
+    return { done: b ? (b.done || 0) : 0, fail: b ? (b.fail || 0) : 0 };
+  }
+  window.zcAiProgressBegin = function(batchId, total, testMode){
+    try {
+      var old = read();
+      // 上一次仍未收尾（多半是刷新/关页）→ 先恢复再归档，避免新批次把旧结果盖掉
+      if (old && old.running) { try { window.zcAiResumeNow(); } catch(e){} old = read(); if (old && old.running) { old.running = false; old.endReason = 'superseded'; old.endedAt = Date.now(); archive(old); } }
+      write({ batch:batchId, total:total || 0, done:0, fail:0, at:Date.now(), running:true, testMode:!!testMode, items:{} });
+    } catch(e){}
+  };
+  window.zcAiProgressRecord = function(r){
+    var s = read(); if (!s || !s.running) return;
+    var c = bulkCount(); s.done = c.done; s.fail = c.fail; s.at = Date.now();
+    s.items = s.items || {};
+    var key = String((r && r.order) || '') || ('_i' + (r && r._index));
+    s.items[key] = snapFields(r);
+    write(s);
+  };
+  window.zcAiProgressFail = function(r, reason){
+    var s = read(); if (!s || !s.running) return;
+    var c = bulkCount(); s.done = c.done; s.fail = c.fail; s.at = Date.now();
+    s.items = s.items || {};
+    s.items[String((r && r.order) || '')] = { order:String((r && r.order) || ''), aiPending:true, aiFailReason:String(reason || '').slice(0, 200) };
+    write(s);
+  };
+  window.zcAiProgressEnd = function(reason){
+    var s = read(); if (!s) return;
+    var c = bulkCount(); s.done = c.done; s.fail = c.fail;
+    s.running = false; s.endedAt = Date.now(); s.endReason = reason || 'done';
+    write(s); archive(s);
+  };
+  window.zcAiResumeInfo = null;
+  window.zcAiResumeNow = function(){
+    var s = read(); if (!s || !s.running || !s.items) return false;
+    var byOrder = {};
+    for (var i = 0; i < results.length; i++) if (results[i]) byOrder[String(results[i].order || '')] = results[i];
+    var changed = 0, failed = 0;
+    for (var k in s.items) {
+      if (!Object.prototype.hasOwnProperty.call(s.items, k)) continue;
+      var snap = s.items[k], r = byOrder[k];
+      if (!r) continue;
+      if (snap.aiPending === false) {
+        // 本机/云端已经是本批次结果 → 跳过，重复刷新不会反复覆盖
+        if (r.aiFinalized === true && r.aiBatch === snap.aiBatch) continue;
+        for (var f in snap) if (f !== 'order' && Object.prototype.hasOwnProperty.call(snap, f)) r[f] = snap[f];
+        if (typeof normalizeResultAppeal === 'function') { try { normalizeResultAppeal(r); } catch(e){} }
+        changed++;
+      } else if (snap.aiFailReason && r.aiPending === true && !r.aiFailReason) {
+        r.aiFailReason = snap.aiFailReason; failed++;
+      }
+    }
+    s.running = false; s.interrupted = true; s.recovered = changed; s.resumeAppliedAt = Date.now();
+    write(s); archive(s);
+    window.zcAiResumeInfo = { batch:s.batch, done:s.done || 0, fail:s.fail || 0, total:s.total || 0,
+      recovered:changed, failed:failed, at:s.at };
+    try { renderDetailTable(); } catch(e){}
+    try { if (typeof qcSyncDashboard === 'function') qcSyncDashboard(); } catch(e){}
+    // 中断补传：只此一次；云端仍按原节流策略写，不逐条上传
+    if (changed > 0 && typeof cloudSaveState === 'function') {
+      try { var p = cloudSaveState(); if (p && p.catch) p.catch(function(){
+        try { showToast('中断结果已恢复到本机，但云端暂未上传，请点「强制同步」补传', 'error'); } catch(e2){}
+      }); } catch(e){}
+    }
+    return true;
+  };
+  var tried = 0;
+  var timer = setInterval(function(){
+    tried++;
+    var ready = (typeof results !== 'undefined' && results && results.length > 0)
+      && (typeof QC_BOOTSTRAP_SYNCED === 'undefined' || QC_BOOTSTRAP_SYNCED === true || tried > 24);
+    if (!ready) { if (tried > 40) clearInterval(timer); return; }
+    clearInterval(timer);
+    try { window.zcAiResumeNow(); } catch(e){}
+    try { zcUpdateAiLiveStat(); } catch(e){}
+  }, 500);
+})();
 
 /* ---------- 20261129j) 申请记录：恢复原版竖排，逐字段用浅色块区分（只改展示） ----------
    原渲染的字段与附件/审核按钮全部保留，仅给每一行加浅色底 + 左边框；
