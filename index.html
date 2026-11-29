@@ -853,7 +853,7 @@ body:not(.admin-mode) #knowledgeLibraryWrap td:last-child { display: none !impor
     </div>
   </div>
   <div class="modal-body" style="padding-top:16px;">
-    <div class="ai-notice" id="appealInboxNotice">💡 如果操作失误，每条申诉有一次撤回的机会，撤回后，重新返回待审核</div>
+    <div class="ai-notice" id="appealInboxNotice">💡 未审核前申请人可撤回；审核后仅管理员可撤回一次，撤回后恢复为「无申诉」初始状态</div>
     <div class="ai-tabs" id="appealInboxTabs"></div>
     <div class="ai-list" id="appealInboxList"></div>
     <div class="ai-foot-note">
@@ -3140,7 +3140,8 @@ if (typeof window._qcAiBulkCheckpoint === 'function') {
     '.detail-section .zc-appeal-plain .zc-ap-reviewwhy{background:#fffbeb;border-left-color:#fbbf24;}',
     '.detail-section .zc-appeal-plain .zc-ap-reviewer{background:#f5f3ff;border-left-color:#a78bfa;}',
     '.detail-section .zc-appeal-plain .zc-ap-files{background:#f0fdf4;border-left-color:#86efac;}',
-    '.detail-section .zc-appeal-plain .zc-ap-actions{background:transparent;border-left-color:transparent;padding-left:0;}'
+    '.detail-section .zc-appeal-plain .zc-ap-actions{background:transparent;border-left-color:transparent;padding-left:0;}',
+    '.detail-section .zc-appeal-plain .zc-ap-withdraw{background:transparent;border-left-color:transparent;padding-left:0;}'
   ].join('');
   if (!st.parentNode) document.head.appendChild(st);
 
@@ -3212,8 +3213,143 @@ if (typeof window._qcAiBulkCheckpoint === 'function') {
             if (reasonLine && reasonLine.nextSibling) box.insertBefore(ap, reasonLine.nextSibling);
             else box.appendChild(ap);
           }
+          // 撤回入口：未审核=申请人/管理员；已审核=管理员且机会未用完
+          if (typeof window.qcCanWithdrawAppeal === 'function' && window.qcCanWithdrawAppeal(rr)) {
+            var wd = document.createElement('div');
+            wd.className = 'zc-ap zc-ap-withdraw';
+            wd.innerHTML = '<button class="btn btn-outline btn-sm" style="color:#b45309;border-color:#f59e0b;" title="撤回后恢复到「无申诉」初始状态" onclick="qcWithdrawAppeal(' + index + ')">撤回申诉</button>';
+            box.appendChild(wd);
+          }
         }
       } catch (e) {}
+    };
+  }
+})();
+
+/* ---------- 20261129k) 申诉撤回规则 ----------
+   未审核：申请人/管理员可撤回，不消耗机会；已审核：仅管理员可撤回 1 次。
+   两种撤回都恢复到「无申诉」初始状态（分数/等级还原为审核前），不再退回待审核。 */
+(function(){
+  function zcMe() {
+    if (typeof qcAppealMine === 'function') return qcAppealMine() || '';
+    return (typeof AUTH !== 'undefined' && AUTH && AUTH.name) ? AUTH.name : '';
+  }
+  function zcLeaderInScope(r) {
+    if (typeof AUTH === 'undefined' || !AUTH || AUTH.role !== 'leader') return false;
+    var grp = ''; try { grp = getGroupByAgent(r.agent) || ''; } catch (e) {}
+    var mine = AUTH.group || (typeof qcLeaderGroup === 'function' ? qcLeaderGroup(AUTH.name) : '') || '';
+    return !!grp && !!mine && grp === mine;
+  }
+  function zcStatus(r) {
+    var a = r.appeal || {};
+    if (a.status) return a.status;
+    if (typeof qcAppealStatus === 'function') return qcAppealStatus(r);
+    return '无申诉';
+  }
+
+  window.qcCanWithdrawAppeal = function(r) {
+    if (!r || typeof AUTH === 'undefined' || !AUTH) return false;
+    var a = r.appeal || {}, st = zcStatus(r);
+    if (st === '待审核') {
+      if (AUTH.role === 'admin') return true;
+      var me = zcMe(), who = a.submittedBy || a.applicant || r.agent || '';
+      if (me && who && me === who) return true;
+      return zcLeaderInScope(r);
+    }
+    if (typeof window.qcAppealProcessed === 'function' && window.qcAppealProcessed(a)) {
+      return AUTH.role === 'admin' && (Number(a.withdrawCount) || 0) < 1;
+    }
+    return false;
+  };
+
+  window.qcWithdrawAppeal = function(idx) {
+    var r = (typeof results !== 'undefined') ? results[idx] : null;
+    if (!r) { showToast('未找到该质检记录', 'error'); return; }
+    try { if (typeof normalizeResultAppeal === 'function') normalizeResultAppeal(r); } catch (e) {}
+    var a = r.appeal || {}, st = zcStatus(r);
+    var post = !!(typeof window.qcAppealProcessed === 'function' && window.qcAppealProcessed(a));
+    if (st !== '待审核' && !post) { showToast('当前状态不能撤回', 'error'); return; }
+    if (post && (Number(a.withdrawCount) || 0) >= 1) { showToast('该申诉的撤回机会已用完（每条申诉仅 1 次）', 'error'); return; }
+    if (!window.qcCanWithdrawAppeal(r)) {
+      showToast(post ? '审核后只有管理员可以撤回' : '只有申请人或管理员可以撤回未审核的申诉', 'error');
+      return;
+    }
+    var msg = post
+      ? '确认撤回这条已审核的申诉吗？\n\n撤回后恢复到「无申诉」初始状态，分数/等级还原为审核前；该申诉的 1 次撤回机会将用完。'
+      : '确认撤回这条未审核的申诉吗？\n\n撤回后恢复到「无申诉」初始状态，可重新提交；不消耗审核后的撤回机会。';
+    if (!confirm(msg)) return;
+    // 还原审核前的分数/明细/等级（待审核时快照可能不存在，保持原样即可）
+    if (r.originalScores) {
+      try {
+        r.scores = JSON.parse(JSON.stringify(r.originalScores));
+        if (r.originalDetails) r.details = JSON.parse(JSON.stringify(r.originalDetails));
+        if (r.originalTotalScore !== undefined) r.totalScore = r.originalTotalScore;
+        if (r.originalGrade !== undefined) r.grade = r.originalGrade;
+      } catch (e) {}
+    }
+    r.appealAdjusted = false;
+    r.appealApprovedModules = [];
+    var at = new Date().toISOString();
+    var hist = (a.withdrawHistory || []).slice();
+    hist.push({
+      status: a.status, reviewer: a.reviewer || '', reviewReason: a.reviewReason || '',
+      reviewedAt: a.reviewedAt || '', withdrawnAt: at, withdrawnBy: zcMe(),
+      phase: post ? 'after-review' : 'pending'
+    });
+    // 清空为初始状态；撤回次数留档，防止审核后反复撤回
+    var fresh = (typeof createEmptyAppeal === 'function') ? createEmptyAppeal() : {
+      status: '无申诉', reason: '', submittedAt: '', reviewer: '', reviewReason: '', reviewedAt: '',
+      attachments: [], modules: [], moduleDecisions: {}, moduleReviewReasons: {}, moduleScores: {},
+      referenceAdded: false, withdrawCount: 0, withdrawnAt: '', withdrawHistory: []
+    };
+    fresh.withdrawHistory = hist;
+    fresh.withdrawnAt = at;
+    fresh.withdrawCount = post ? 1 : (Number(a.withdrawCount) || 0);
+    r.appeal = fresh;
+    try { renderDetailTable(); } catch (e) {}
+    try { if (typeof qcSyncDashboard === 'function') qcSyncDashboard(); else renderDashboard(); } catch (e) {}
+    try { if (typeof qcRefreshAppealBadges === 'function') qcRefreshAppealBadges(); } catch (e) {}
+    try { if (typeof qcDetailAppealRender === 'function') qcDetailAppealRender(idx); } catch (e) {}
+    var modal = document.getElementById('appealInboxModal');
+    if (modal && modal.classList.contains('show')) {
+      try { APPEAL_BADGE_TAB = 'pending'; qcRenderAppealInbox(); } catch (e) {}
+    }
+    showToast(post ? '已撤回：恢复为「无申诉」初始状态，分数已还原' : '已撤回未审核申诉：恢复为「无申诉」初始状态', 'success');
+    try { qcAuditAppend(r, 'withdraw'); } catch (e) {}
+    try { cloudSaveState().catch(function () {}); } catch (e) {}
+  };
+
+  // 消息中心：修正旧提示文案，并给「待审核」单补上撤回入口
+  if (typeof window.qcRenderAppealInbox === 'function') {
+    var _zcOldInboxRender = window.qcRenderAppealInbox;
+    window.qcRenderAppealInbox = function() {
+      var ret = _zcOldInboxRender.apply(this, arguments);
+      try {
+        var list = document.getElementById('appealInboxList');
+        if (!list) return ret;
+        var items = list.querySelectorAll('.ai-item');
+        for (var i = 0; i < items.length; i++) {
+          var ops = items[i].querySelector('.ai-ops'); if (!ops) continue;
+          var go = ops.querySelector('[onclick*="qcInboxGoDetail"]');
+          var m = go && String(go.getAttribute('onclick')).match(/qcInboxGoDetail\((\d+)\)/);
+          if (!m) continue;
+          var idx = Number(m[1]);
+          var rr = (typeof results !== 'undefined') ? results[idx] : null;
+          if (!rr || zcStatus(rr) !== '待审核' || !window.qcCanWithdrawAppeal(rr)) continue;
+          if (ops.querySelector('[data-zc-withdraw]')) continue;
+          var b = document.createElement('button');
+          b.className = 'btn btn-outline btn-sm';
+          b.style.color = '#b45309'; b.style.borderColor = '#f59e0b';
+          b.setAttribute('data-zc-withdraw', '1');
+          b.title = '撤回后恢复到「无申诉」初始状态';
+          b.textContent = '撤回';
+          b.onclick = (function(ii) { return function() { window.qcWithdrawAppeal(ii); }; })(idx);
+          ops.insertBefore(b, ops.firstChild);
+        }
+        var olds = list.querySelectorAll('button[onclick*="qcWithdrawAppeal"]');
+        for (var j = 0; j < olds.length; j++) olds[j].title = '撤回后恢复到「无申诉」初始状态；审核后仅管理员可撤回 1 次';
+      } catch (e) {}
+      return ret;
     };
   }
 })();
