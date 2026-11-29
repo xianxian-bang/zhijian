@@ -3073,6 +3073,83 @@ if (typeof window._qcAiBulkCheckpoint === 'function') {
     } catch (e) {}
   };
 }
+
+/* ---------- 20261129i) 申请记录：横排一行（申请理由/申请人/申请时间/申请状态/审核人/审核时间），超宽横向滑动 ----------
+   只改详情页「申请记录」展示层，不改申诉提交/审核的数据结构和权限；
+   旧数据没有 submittedBy 时回退显示本单客服，新提交会把当前登录人写进 submittedBy。 */
+(function(){
+  var cssId = 'zc-appeal-row-css';
+  if (!document.getElementById(cssId)) {
+    var st = document.createElement('style');
+    st.id = cssId;
+    st.textContent = [
+      '.detail-section .zc-appeal-box{padding:10px 12px;background:#fff;border:1px solid #e2e8f0;border-radius:6px;font-size:12px;color:#334155;}',
+      '.detail-section .zc-appeal-row{display:flex;flex-wrap:nowrap;align-items:center;gap:0;overflow-x:auto;overflow-y:hidden;padding-bottom:4px;scrollbar-width:thin;}',
+      '.detail-section .zc-appeal-row>div{flex:0 0 auto;white-space:nowrap;padding:0 13px;border-right:1px solid #e2e8f0;margin-top:0!important;}',
+      '.detail-section .zc-appeal-row>div:first-child{padding-left:0;}',
+      '.detail-section .zc-appeal-row>div:last-child{border-right:0;padding-right:0;}',
+      '.detail-section .zc-appeal-row b{color:#64748b;font-weight:600;margin-right:4px;}',
+      '.detail-section .zc-appeal-row .btn-link{margin-right:6px;}'
+    ].join('');
+    document.head.appendChild(st);
+  }
+  function zcFmt(v) { v = String(v || ''); return v ? v.replace('T', ' ').slice(0, 19) : '-'; }
+
+  // 新提交的申诉记录写入申请人（仅在尚未提交时写，不动已有记录）
+  if (typeof window.qcDetailAppealSubmit === 'function') {
+    var _zcOldAppealSubmit = window.qcDetailAppealSubmit;
+    window.qcDetailAppealSubmit = function(index) {
+      try {
+        var rr = (typeof results !== 'undefined') ? results[index] : null;
+        if (rr && rr.appeal && rr.appeal.status === '无申诉' && typeof AUTH !== 'undefined' && AUTH && AUTH.name) {
+          rr.appeal.submittedBy = AUTH.name;
+        }
+      } catch (e) {}
+      return _zcOldAppealSubmit.apply(this, arguments);
+    };
+  }
+
+  if (typeof window.qcDetailAppealRender === 'function') {
+    var _zcOldAppealRender = window.qcDetailAppealRender;
+    window.qcDetailAppealRender = function(index) {
+      _zcOldAppealRender.apply(this, arguments);
+      try {
+        var panel = document.getElementById('detailAppealPanel');
+        var rr = (typeof results !== 'undefined') ? results[index] : null;
+        if (!panel || !rr || !rr.appeal || rr.appeal.status === '无申诉') return;
+        var a = rr.appeal;
+        var secs = panel.querySelectorAll('.detail-section');
+        for (var si = 0; si < secs.length; si++) {
+          var h4 = secs[si].querySelector('h4');
+          if (!h4 || String(h4.textContent).replace(/\s/g, '') !== '申请记录') continue;
+          var box = h4.nextElementSibling;
+          if (!box || !box.appendChild || box.querySelector('.zc-appeal-row')) continue;
+          // 保留原渲染里的附件链接和同意/拒绝按钮（按钮的 onclick 依赖 index）
+          var btnHtml = '', attsHtml = '';
+          for (var ki = 0; ki < box.children.length; ki++) {
+            var ch = box.children[ki];
+            if (ch.querySelector('button.btn')) btnHtml = ch.outerHTML;
+            else if (String(ch.textContent).trim().indexOf('附件：') === 0) attsHtml = ch.outerHTML;
+          }
+          var applicant = a.submittedBy || a.applicant || rr.agent || '-';
+          var cells = [
+            '<div><b>申请理由：</b>' + escHtml(a.reason || '-') + '</div>',
+            '<div><b>申请人：</b>' + escHtml(applicant) + '</div>',
+            '<div><b>申请时间：</b>' + escHtml(zcFmt(a.submittedAt)) + '</div>',
+            '<div><b>申请状态：</b>' + (typeof appealStatusBadge === 'function' ? appealStatusBadge(a.status) : escHtml(a.status || '-')) + '</div>',
+            '<div><b>审核人：</b>' + escHtml(a.reviewer || '-') + '</div>',
+            '<div><b>审核时间：</b>' + escHtml(zcFmt(a.reviewedAt)) + '</div>'
+          ];
+          if (a.reviewReason) cells.push('<div><b>审核说明：</b>' + escHtml(a.reviewReason) + '</div>');
+          cells.push('<div><b>关联质检结论：</b>' + escHtml(rr.grade || '-') + ' · ' + (rr.totalScore == null ? '-' : rr.totalScore) + ' 分</div>');
+          if (attsHtml) cells.push(attsHtml);
+          box.className = 'zc-appeal-box';
+          box.innerHTML = '<div class="zc-appeal-row">' + cells.join('') + '</div>' + btnHtml;
+        }
+      } catch (e) {}
+    };
+  }
+})();
 </script>
 
 </body>
