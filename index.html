@@ -2699,16 +2699,25 @@ function zcRepairSpaceDimBug() {
   }
   return fixed;
 }
+/* 回填时机：挂到 renderDetailTable 上——本地缓存加载、云端同步落地、筛选切换都会触发它，
+   保证数据最终落地后必检查一次。zcRepairSpaceDimBug 有幂等标记，修完再跑是 no-op，
+   其内部再调 renderDetailTable 也只递归一层（第二次 fixed.length=0 不再触发），安全。
+   另加低频轮询兜底：极端情况下表格未重绘也能修到。 */
 (function(){
-  var done = false;
-  function tryRun(){
-    if (done) return;
-    if (typeof results === 'undefined' || !results || !results.length) return;
-    done = true;
-    try { zcRepairSpaceDimBug(); } catch (e) {}
+  if (typeof window.renderDetailTable === 'function') {
+    var __zcOrigRenderForRepair = window.renderDetailTable;
+    window.renderDetailTable = function(){
+      var ret = __zcOrigRenderForRepair.apply(this, arguments);
+      try { zcRepairSpaceDimBug(); } catch (e) {}
+      return ret;
+    };
   }
-  var t = setInterval(function(){ tryRun(); if (done) clearInterval(t); }, 400);
-  setTimeout(function(){ clearInterval(t); }, 15000);
+  var ticks = 0;
+  var t = setInterval(function(){
+    ticks++;
+    try { zcRepairSpaceDimBug(); } catch (e) {}
+    if (ticks >= 40) clearInterval(t);   // 每 500ms 一次，共 20 秒兜底
+  }, 500);
 })();
 </script>
 
