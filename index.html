@@ -1939,5 +1939,361 @@ function qcDoExport() {
 }
 
 </script>
+<script>
+/* ============================================================
+ * 20261129 需求补丁（独立 script，放在所有脚本之后加载覆盖）
+ * 1) 回邮详情默认折叠，点击展开
+ * 2) 申诉：提交中提示 + 审核后自动关闭 + 上一条/下一条
+ * 3) 管理员编辑各维度等级/综合判定结论：自动算分、同步全站与知识库
+ * 4) 行高：概览条 / 质检知识库固定行高 / 人员管理
+ * ============================================================ */
+(function(){
+  var css = [
+    /* 概览条行高调小 */
+    '.ov-rank{padding:3px 9px!important;margin-bottom:2px!important;}',
+    '.ov-metric{min-height:42px!important;padding:6px 10px!important;}',
+    '.ov-fcard{padding:5px 8px!important;margin-bottom:5px!important;}',
+    '.ov-fwhy{font-size:11.5px!important;line-height:1.35!important;margin-top:2px!important;}',
+    '.ov-empty{padding:4px 2px!important;}',
+    '.ov-cols{padding:3px 9px!important;margin-bottom:4px!important;}',
+    /* 人员管理行高调小 */
+    '.user-table td{padding:4px 10px!important;}',
+    '.perm-matrix th,.perm-matrix td{padding:5px 10px!important;}',
+    /* 质检知识库：内容固定行高，点击展开/收起 */
+    '.zc-kb-clip{max-height:54px;overflow:hidden;position:relative;cursor:pointer;line-height:1.5;}',
+    '.zc-kb-clip:after{content:"… 点击展开";display:block;color:var(--primary);font-size:11px;}',
+    '.zc-kb-clip.open{max-height:none;}',
+    '.zc-kb-clip.open:after{content:"点击收起";}',
+    /* 回邮详情折叠 */
+    '.zc-reply-head{padding:9px 0;font-weight:600;color:var(--primary);font-size:13px;border-top:1px dashed var(--gray-200);margin-top:8px;cursor:pointer;user-select:none;}',
+    /* 详情上一条/下一条 */
+    '.zc-detail-nav{display:flex;align-items:center;justify-content:center;gap:14px;padding:8px;margin-bottom:12px;background:var(--gray-50);border-radius:6px;}',
+    '.zc-detail-nav span{font-size:12px;color:var(--gray-500);}',
+    /* 管理员编辑区 */
+    '.zc-admin-edit{background:#fffbeb;border:1px solid #fde68a;border-radius:6px;padding:10px 12px;margin-top:10px;}',
+    '.zc-admin-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px;}',
+    '.zc-admin-edit select{padding:3px 6px;border:1px solid var(--gray-300);border-radius:4px;font-size:12px;}',
+    '.zc-admin-edit textarea{width:100%;min-height:46px;padding:6px 8px;border:1px solid var(--gray-300);border-radius:5px;font-size:12px;line-height:1.6;resize:vertical;margin-top:4px;}',
+    '.zc-admin-hint{font-size:11px;color:#b45309;}'
+  ].join('\n');
+  var st = document.createElement('style');
+  st.id = 'zc20261129Style';
+  st.textContent = css;
+  document.head.appendChild(st);
+})();
+
+/* ---------- 1) 回邮详情折叠：完整重定义（覆盖 index.html 内的 override） ---------- */
+function buildReplyDataBlockHtml(r, boxId) {
+  var _bt0 = rcBizType(r);
+  if (_bt0 === 'AZ' || _bt0 === '中差评') return buildAppealDataBlockHtml(r, boxId, _bt0);
+  var html = '<div class="detail-section">';
+  html += '<div class="rc-card">';
+  html += '<div class="rc-card-head"><h4 class="rc-title">回邮数据</h4></div>';
+  html += '<div class="rc-card-body">';
+  var _replyOdr = qcFmtOdr(rcOdr(r));
+  html += '<div class="rc-base-row">'
+        + '<div class="rc-base"><span class="rc-base-l">账号</span><span class="rc-base-v">' + escHtml(r.account) + '</span></div>'
+        + '<div class="rc-base"><span class="rc-base-l">ODR</span><span class="rc-base-v">' + escHtml(_replyOdr || '-') + '</span></div>'
+        + '<div class="rc-base"><span class="rc-base-l">平台订单号</span><span class="rc-base-v">' + escHtml(r.order) + '</span></div>'
+        + '<div class="rc-base rc-base-amt"><span class="rc-base-l">订单金额</span><span class="rc-base-v rc-amt-v">' + (function(){ var _a = rcOrderAmount(r); return _a !== '' ? escHtml(_a) : '-'; })() + '</span></div>'
+        + '<div class="rc-base"><span class="rc-base-l">客服</span><span class="rc-base-v">' + escHtml(canonicalAgentName(r.agent)) + '</span></div>'
+        + '</div>';
+  var _regMain = [['是否需要检查流程操作', qcYesNo(r.processCheck)], ['是否有补件', qcYesNo(r.replenishment)], ['是否有退款登记', qcYesNo(r.refundReg)], ['是否有问题反馈', qcYesNo(r.issueFeedback)]];
+  var _regSub = [['退货', rcReturnInfo(r)], ['AZ', rcAzInfo(r)], ['中差评', rcNegReview(r)], ['客户情绪', rcCustEmotion(r)]];
+  function _regRowHtml(list, cls) {
+    var h = '<div class="rc-reg-row ' + cls + '">';
+    for (var _i = 0; _i < list.length; _i++) {
+      h += '<div class="rc-reg"><span class="rc-reg-l">' + list[_i][0] + '</span><span class="rc-reg-v">' + escHtml(list[_i][1] || '') + '</span></div>';
+    }
+    return h + '</div>';
+  }
+  html += _regRowHtml(_regMain, 'rc-reg-main') + _regRowHtml(_regSub, 'rc-reg-sub');
+  html += '</div></div>';
+  if (r.noAgentReply) html += '<div style="margin-bottom:8px;padding:6px 10px;background:#f1f5f9;border:1px solid #cbd5e1;border-radius:4px;color:#475569;font-size:12px;">本单' + (r.amazonOnlySession ? '回邮段落全部为亚马逊系统来信、' : '') + '没有客服回邮，已标记为「无法质检」并 <b>不纳入任何统计</b>（不计入质检量 / 达标率 / 不达标率 / 等级分布）。</div>';
+  else if (r.amazonExcluded > 0) html += '<div style="margin-bottom:8px;padding:6px 10px;background:#fff7e6;border:1px solid #ffe0a3;border-radius:4px;color:#9a6700;font-size:12px;">已识别并排除 ' + r.amazonExcluded + ' 段亚马逊系统来信（如销售伙伴支持团队），这些内容不参与客诉质检。</div>';
+  else if (r.amazonIncluded > 0) html += '<div style="margin-bottom:8px;padding:6px 10px;background:#eaf3ff;border:1px solid #b6d4fe;border-radius:4px;color:#1a5fb4;font-size:12px;">本单含亚马逊系统来信，因存在客服回邮，已按正常质检流程纳入判分。</div>';
+  var dr = r.reply || '';
+  var _qcAgentNames = [];
+  for (var _qa = 0; _qa < rawData.length; _qa++) { var _qn = rawData[_qa] && String(rawData[_qa].agent || '').trim(); if (_qn && _qcAgentNames.indexOf(_qn) < 0) _qcAgentNames.push(_qn); }
+  for (var _qb = 0; _qb < _qcAgentNames.length; _qb++) { var _qc = canonicalAgentName(_qcAgentNames[_qb]); if (_qc && _qcAgentNames.indexOf(_qc) < 0) _qcAgentNames.push(_qc); }
+  if (_qcAgentNames.indexOf('robot') < 0) _qcAgentNames.push('robot');
+  var _focus = null;
+  try { _focus = qcReplyFocus(r); } catch (_fE) { _focus = null; }
+  html += '<div class="zc-reply-head" onclick="zcToggleReply(this)"><span class="zc-reply-arrow">▸ 点击展开回邮详情</span></div>'
+        + '<div class="zc-reply-body" style="display:none;"><div class="detail-msg-box rc-msgbox">' + renderReplyChatHtml(dr, boxId, _qcAgentNames, _focus) + '</div></div>';
+  html += '</div>';
+  return html;
+}
+function zcToggleReply(head) {
+  var body = head.nextElementSibling;
+  if (!body) return;
+  var open = body.style.display === 'block';
+  body.style.display = open ? 'none' : 'block';
+  var arrow = head.querySelector('.zc-reply-arrow');
+  if (arrow) arrow.textContent = open ? '▸ 点击展开回邮详情' : '▾ 点击收起回邮详情';
+}
+
+/* ---------- 2a) 记录当前筛选序列（用于上一条/下一条） ---------- */
+var __zcOrigOverview = renderDetailOverview;
+renderDetailOverview = function(filtered) {
+  try { window.__zcDetailOrder = (filtered || []).map(function(x){ return x._index; }); } catch (e) {}
+  return __zcOrigOverview.apply(this, arguments);
+};
+
+/* ---------- 2b) showDetail 包装：注入导航条 ---------- */
+var __zcOrigShowDetail = showDetail;
+showDetail = function(index) {
+  window.__zcCurrentDetailIndex = index;
+  __zcOrigShowDetail.apply(this, arguments);
+  var body = document.getElementById('recordModalBody');
+  if (!body) return;
+  var order = window.__zcDetailOrder || [];
+  var pos = order.indexOf(index);
+  var nav = document.createElement('div');
+  nav.className = 'zc-detail-nav';
+  nav.innerHTML = '<button class="btn btn-outline btn-sm" onclick="zcDetailNav(-1)">← 上一条</button>'
+    + '<span>' + (pos >= 0 ? (pos + 1) + ' / ' + order.length : '') + '</span>'
+    + '<button class="btn btn-outline btn-sm" onclick="zcDetailNav(1)">下一条 →</button>';
+  body.insertBefore(nav, body.firstChild);
+};
+function zcDetailNav(delta) {
+  var order = window.__zcDetailOrder || [];
+  var cur = window.__zcCurrentDetailIndex;
+  var pos = order.indexOf(cur);
+  if (pos < 0) { showToast('当前记录不在明细列表中', 'error'); return; }
+  var np = pos + delta;
+  if (np < 0 || np >= order.length) { showToast(delta < 0 ? '已经是第一条' : '已经是最后一条', 'info'); return; }
+  showDetail(order[np]);
+}
+
+/* ---------- 2c) 申诉：提交中提示 + 审核后自动关闭 ---------- */
+var __zcOrigSubmitAppeal = qcDetailAppealSubmit;
+qcDetailAppealSubmit = function(index) {
+  showToast('正在提交申诉并同步云端，请稍候…', 'info');
+  return __zcOrigSubmitAppeal.apply(this, arguments);
+};
+var __zcOrigDecide = qcDetailAppealDecide;
+qcDetailAppealDecide = function(index, action, syncKb) {
+  var p;
+  try { p = __zcOrigDecide.apply(this, arguments); } catch (e) { try { closeRecordModal(); } catch (e2) {} throw e; }
+  function _close(){ try { closeRecordModal(); } catch (e) {} }
+  if (p && typeof p.then === 'function') return p.then(function(v){ _close(); return v; });
+  _close();
+  return p;
+};
+
+/* ---------- 3) 管理员编辑维度等级 / 综合判定结论 ---------- */
+function zcIsAdmin() {
+  return (typeof isAdminMode === 'function' && isAdminMode()) || !!(AUTH && AUTH.role === 'admin');
+}
+function zcAdminGradeOptions(dim) {
+  var grades = [];
+  for (var i = 0; i < STANDARDS.length; i++) {
+    for (var j = 0; j < STANDARDS[i].items.length; j++) {
+      var it = STANDARDS[i].items[j];
+      if (it.name !== dim) continue;
+      for (var k = 0; k < (it.levels || []).length; k++) {
+        var g = it.levels[k].grade;
+        if (g && grades.indexOf(g) < 0) grades.push(g);
+      }
+    }
+  }
+  return grades;
+}
+/* 人工改判锁定：防止 normalizeResultAppeal 里的申诉自动应用覆盖改判分数 */
+var __zcOrigApplyAppeal = applyAppealApprovedGrade;
+applyAppealApprovedGrade = function(result) {
+  if (result && result._zcManualLocked) return result;
+  return __zcOrigApplyAppeal.apply(this, arguments);
+};
+function zcRefreshConclusionDraft(r) {
+  var d = r._zcConclusionDraft;
+  if (!d) {
+    var cc = null;
+    if (r.aiCaseSummary && (r.aiCaseSummary.reply || r.aiCaseSummary.gradeWhy || r.aiCaseSummary.final)) cc = r.aiCaseSummary;
+    else if (typeof qcBuildCaseConclusion === 'function') { try { cc = qcBuildCaseConclusion(r); } catch (e) {} }
+    d = { reply: (cc && cc.reply) || '', gradeWhy: (cc && cc.gradeWhy) || '', final: (cc && cc.final) || '' };
+    r._zcConclusionDraft = d;
+  }
+  var g = r.grade || '';
+  if (g) {
+    d.gradeWhy = String(d.gradeWhy || '').replace(/判「(优秀|达标|不达标)」/, '判「' + g + '」');
+    d.final = String(d.final || '').replace(/判定为「(优秀|达标|不达标)」/, '判定为「' + g + '」');
+  }
+}
+function zcDimGradeChange(index, d, newGrade) {
+  var r = results[index]; if (!r) return;
+  var dim = DIM_NAMES[d];
+  var sc = getStandardScore(dim, newGrade);
+  r.scores[dim] = sc;
+  if (!r.details) r.details = {};
+  if (!r.details[dim]) r.details[dim] = {};
+  r.details[dim].grade = newGrade;
+  r.details[dim].score = sc;
+  var total = 0;
+  for (var i = 0; i < DIM_NAMES.length; i++) {
+    var dn = DIM_NAMES[i];
+    if (dn === '平台禁忌') continue;
+    if (r.scores[dn] >= 0) total += r.scores[dn];
+  }
+  if (!r.originalTotalScore) { r.originalTotalScore = r.totalScore; r.originalGrade = r.grade; }
+  r.totalScore = total;
+  r.grade = determineGrade(total);
+  r._zcManualLocked = true;
+  r.appealAdjusted = true;
+  zcRefreshConclusionDraft(r);
+  showDetail(index);
+}
+function zcSyncCaseToKnowledge(r) {
+  if (!r) return null;
+  var ex = extractAgentReplies(String(r.reply || ''));
+  var refText = String(ex.agentText || '') + '\n' + String(ex.customerText || r.customer || '');
+  var fp = getReferenceCaseFingerprint(refText);
+  for (var i = 0; i < KNOWLEDGE_BASE.length; i++) if (KNOWLEDGE_BASE[i].referenceFingerprint === fp) return KNOWLEDGE_BASE[i];
+  var g = r.grade || '';
+  var type = g === '不达标' ? 'case-bad' : (g === '优秀' ? 'case-good' : 'knowledge');
+  var cs = r.aiCaseSummary || {};
+  var concl = cs.final || cs.gradeWhy || '';
+  var item = {
+    id: 'kb-manual-' + Date.now(),
+    type: type,
+    kind: 'reference-case',
+    summaryKind: g === '优秀' ? 'can-do' : 'missed',
+    title: '人工改判案例：' + (r.order || r.agent || '当前质检') + '（' + g + '）',
+    dimension: '综合',
+    dimensions: ['综合'],
+    keywords: [r.order, r.account, r.agent, g].filter(function(x){ return !!x; }),
+    content: '管理员人工复核后最终判定为「' + g + '」。' + (typeof concl === 'string' ? concl : ''),
+    referenceFingerprint: fp,
+    referenceRecordKey: r.recordKey || getRecordKey(r),
+    sourceManualEdit: true,
+    sourceOriginalGrade: r.originalGrade || '',
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString()
+  };
+  KNOWLEDGE_BASE.push(item);
+  try { if (typeof qcKbCloudSave === 'function') qcKbCloudSave('管理员改判案例已同步至知识库'); } catch (e) {}
+  return item;
+}
+function zcAdminApplyConclusion(index) {
+  var r = results[index];
+  if (!r || !zcIsAdmin()) { showToast('仅管理员可操作', 'error'); return; }
+  var d = r._zcConclusionDraft;
+  if (d) r.aiCaseSummary = { reply: d.reply || '', gradeWhy: d.gradeWhy || '', final: d.final || '' };
+  r._zcManualLocked = true;
+  r.appealAdjusted = true;
+  r.manualEdited = true;
+  r.manualEditedAt = new Date().toISOString();
+  r.manualEditor = (AUTH && AUTH.name) || '管理员';
+  try { zcSyncCaseToKnowledge(r); } catch (e) {}
+  try { renderDetailTable(); } catch (e) {}
+  try { if (typeof qcSyncDashboard === 'function') qcSyncDashboard(); else renderDashboard(); } catch (e) { try { renderDashboard(); } catch (e2) {} }
+  saveDataToUrl();
+  var btn = document.getElementById('zcApplyBtn'); if (btn) btn.disabled = true;
+  showToast('正在保存并同步全站数据…', 'info');
+  return cloudSaveState().then(function(){
+    showToast('结论已保存：明细 / 看板 / 知识库已同步', 'success');
+    try { showDetail(index); } catch (e) {}
+  }).catch(function(err){
+    showToast((err && err.message) || '保存失败，请重试', 'error');
+  }).finally(function(){ var b = document.getElementById('zcApplyBtn'); if (b) b.disabled = false; });
+}
+function qcQualityResultHtml(r) {
+  var index = (r && r._index != null) ? r._index : window.__zcCurrentDetailIndex;
+  var admin = zcIsAdmin();
+  var html = '<div class="detail-section"><h4>各维度质检结果</h4><table class="score-detail-table"><thead><tr><th>维度</th><th>得分</th><th>等级</th></tr></thead><tbody>';
+  for (var i = 0; i < DIM_NAMES.length; i++) {
+    var dn = DIM_NAMES[i], score = r.scores[dn], det = r.details[dn] || {};
+    html += '<tr><td style="font-weight:600;">' + dn + '</td>';
+    if (score === -1) {
+      html += '<td><span class="score-badge score-na">-</span></td><td>' + (r.aiFinalized && det.aiWhy ? '已核查' : '-') + '</td>';
+    } else {
+      var gr = det.grade || '', cls = gr === '优秀' ? 'score-excellent' : (gr === '达标' ? 'score-pass' : 'score-fail');
+      html += '<td><span class="score-badge ' + cls + '">' + score + '</span></td>';
+      if (admin && dn !== '平台禁忌') {
+        var opts = zcAdminGradeOptions(dn);
+        html += '<td><select onchange="zcDimGradeChange(' + index + ',' + i + ',this.value)">';
+        for (var oi = 0; oi < opts.length; oi++) {
+          html += '<option value="' + escHtml(opts[oi]) + '"' + (opts[oi] === gr ? ' selected' : '') + '>' + escHtml(opts[oi]) + '</option>';
+        }
+        html += '</select></td>';
+      } else {
+        html += '<td><span class="score-badge ' + cls + '">' + escHtml(gr) + '</span></td>';
+      }
+    }
+    html += '</tr>';
+  }
+  var _tg = r.grade || '-';
+  var _tc = _tg === '优秀' ? 'score-excellent' : (_tg === '达标' ? 'score-pass' : (_tg === '不达标' ? 'score-fail' : 'score-na'));
+  var _tv = (r.totalScore === -1 || r.totalScore === undefined || r.totalScore === null) ? '-' : String(r.totalScore) + ' 分';
+  html += '<tr style="background:var(--gray-50);font-weight:700;border-top:2px solid var(--gray-300);"><td>总分</td>'
+        + '<td><span class="score-badge ' + _tc + '">' + escHtml(_tv) + '</span></td>'
+        + '<td><span class="score-badge ' + _tc + '">' + escHtml(_tg) + '</span></td></tr>';
+  html += '</tbody></table>';
+  var _cc = null;
+  if (admin) { zcRefreshConclusionDraft(r); _cc = r._zcConclusionDraft; }
+  else if (r.aiCaseSummary && (r.aiCaseSummary.reply || r.aiCaseSummary.gradeWhy || r.aiCaseSummary.final)) _cc = r.aiCaseSummary;
+  else if (typeof qcBuildCaseConclusion === 'function') { try { _cc = qcBuildCaseConclusion(r); } catch (e) { _cc = null; } }
+  if (_cc && (_cc.reply || _cc.gradeWhy || _cc.final)) {
+    html += '<div style="margin-top:12px;padding:11px 13px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;font-size:12px;color:#334155;line-height:1.8;">'
+      + '<div style="font-weight:600;color:#1e293b;margin-bottom:6px;font-size:13px;">综合判定结论</div>';
+    if (admin) {
+      html += '<div style="margin-bottom:5px;"><b>回邮概况：</b><br><textarea id="zcConcReply" oninput="zcEditConc(\'reply\',this.value)">' + escHtml(_cc.reply || '') + '</textarea></div>'
+        + '<div style="margin-bottom:5px;"><b>为什么判「' + escHtml(r.grade || '') + '」：</b><br><textarea id="zcConcWhy" oninput="zcEditConc(\'gradeWhy\',this.value)">' + escHtml(_cc.gradeWhy || '') + '</textarea></div>'
+        + '<div><b>最终结论：</b><br><textarea id="zcConcFinal" oninput="zcEditConc(\'final\',this.value)">' + escHtml(_cc.final || '') + '</textarea></div>';
+      html += '<div class="zc-admin-edit"><div class="zc-admin-hint">修改上方维度等级会自动更新对应得分与总等级；确认保存后同步明细、数据看板，并把本案例写入质检知识库供后续质检参考。</div>'
+        + '<div class="zc-admin-bar"><button class="btn btn-primary btn-sm" id="zcApplyBtn" onclick="zcAdminApplyConclusion(' + index + ')">✓ 确认保存并应用结论</button>'
+        + '<button class="btn btn-outline btn-sm" onclick="zcResetConclusion(' + index + ')">撤销本次修改</button></div></div>';
+    } else {
+      if (_cc.reply) html += '<div style="margin-bottom:5px;"><b>回邮概况：</b>' + escHtml(_cc.reply) + '</div>';
+      if (_cc.gradeWhy) html += '<div style="margin-bottom:5px;"><b>为什么判「' + escHtml(r.grade || '') + '」：</b>' + escHtml(_cc.gradeWhy) + '</div>';
+      if (_cc.final) html += '<div><b>最终结论：</b>' + escHtml(_cc.final) + '</div>';
+    }
+    html += '</div>';
+  }
+  return html + '</div>';
+}
+function zcEditConc(field, value) {
+  var r = results[window.__zcCurrentDetailIndex];
+  if (!r) return;
+  if (!r._zcConclusionDraft) zcRefreshConclusionDraft(r);
+  r._zcConclusionDraft[field] = value;
+}
+function zcResetConclusion(index) {
+  var r = results[index]; if (!r) return;
+  delete r._zcConclusionDraft;
+  zcRefreshConclusionDraft(r);
+  showDetail(index);
+}
+
+/* ---------- 4) 质检知识库单元格固定行高：点击展开/收起 ---------- */
+function qcKbRowCells(item, query, editClass, opts) {
+  opts = opts || {};
+  var tone = item.type === 'case-good' ? 'var(--success)' : (item.type === 'case-bad' || item.kind === 'missed' ? 'var(--danger)' : 'var(--info)');
+  var srcBadge = item.sourceType === 'file' ? '📄 ' : (item.sourceType === 'url' ? '🔗 ' : '');
+  var srcActions = item.sourceType === 'file' ? '<button class="btn-link" onclick="openKnowledgeFileById(\'' + item.id + '\')">打开</button><button class="btn-link" onclick="downloadKnowledgeFileById(\'' + item.id + '\')">下载</button>' : (item.sourceType === 'url' ? '<button class="btn-link" onclick="openKnowledgeFileById(\'' + item.id + '\')">打开链接</button>' : '');
+  var nReq = (item.coreKeywords || []).length + (item.auxKeywords || []).length;
+  var row = '<tr id="knowledge-row-' + escHtml(item.id) + '" data-kb-id="' + escHtml(item.id) + '"'
+    + (opts.pick ? ' draggable="true" ondragstart="qcKbDragStart(event,\'item\',\'' + item.id + '\')" ondragend="qcKbDragEnd(event)"' : '') + '>';
+  if (opts.pick) row += '<td style="text-align:center;"><input type="checkbox" class="kb-pick" data-kb-id="' + escHtml(item.id) + '"' + (KB_SELECTED[item.id] ? ' checked' : '') + ' onclick="qcKbTogglePick(\'' + item.id + '\',this.checked,event)"></td>';
+  row += '<td style="color:' + tone + ';font-weight:600;">' + escHtml(knowledgeTypeLabel(item.type))
+    + '<br><span style="font-size:11px;font-weight:400;">' + escHtml(knowledgeKindLabel(item.kind, item.summaryKind))
+    + '<br><span style="font-size:11px;color:#0369a1;font-weight:600;">范围：' + escHtml(knowledgeBizOf(item)) + '</span></span></td>'
+    + '<td style="font-weight:600;">' + srcBadge + highlightSearchText(item.title, query)
+    + (opts.showFolder ? '<div style="font-size:11px;color:#64748b;font-weight:400;margin-top:2px;">📁 ' + escHtml(qcKbFolderPath(item.folderId) || '未分类') + '</div>' : '')
+    + '</td>'
+    + '<td>' + highlightSearchText(getKnowledgeDimensions(item).join('\u3001'), query) + '</td>'
+    + '<td style="font-size:12px;"><div class="zc-kb-clip" onclick="zcKbCellToggle(this)">'
+    + ((item.coreKeywords && item.coreKeywords.length) ? '<div><span style="color:#b45309;font-weight:600;">明确要求(' + item.coreKeywords.length + ')：</span>' + highlightSearchText(item.coreKeywords.join('、'), query) + '</div>' : '')
+    + ((item.auxKeywords && item.auxKeywords.length) ? '<div style="margin-top:3px;color:var(--gray-500);"><span style="color:var(--gray-400);">参考词(' + item.auxKeywords.length + ')：</span>' + highlightSearchText(item.auxKeywords.join('、'), query) + '</div>' : '')
+    + '</div><div style="margin-top:4px;color:var(--gray-400);font-size:11px;">共 ' + nReq + ' 项要求</div></td>'
+    + '<td><div class="zc-kb-clip" onclick="zcKbCellToggle(this)" style="white-space:pre-wrap;line-height:1.5;">' + highlightSearchText(item.content, query) + '</div></td>'
+    + '<td class="' + editClass + '"><button class="btn-link" onclick="openKnowledgeModal(\'' + item.type + '\',\'' + item.id + '\')">修改</button>' + srcActions + '<button class="btn-link danger" onclick="deleteKnowledgeItem(\'' + item.id + '\')">删除</button></td>'
+    + '</tr>';
+  return row;
+}
+function zcKbCellToggle(el) { el.classList.toggle('open'); }
+</script>
+
 </body>
 </html>
