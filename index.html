@@ -1991,7 +1991,9 @@ function qcDoExport() {
     '.zc-detail-nav span{font-size:12px;color:var(--gray-500);}',
     /* 需求3) 管理员编辑区：结论框清晰易读易编辑 */
     '.zc-admin-edit{background:#fffbeb;border:1px solid #fde68a;border-radius:6px;padding:10px 12px;margin-top:10px;}',
-    '.zc-admin-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px;}',
+    '.zc-admin-bar{display:flex;align-items:center;gap:8px;flex-wrap:nowrap;margin-top:0;}',
+    '  .zc-admin-bar .btn{white-space:nowrap;flex:0 0 auto;}',
+    '  .zc-extai-body{margin-top:10px;padding-top:10px;border-top:1px dashed #fde68a;}',
     '.zc-admin-edit select{padding:4px 8px;border:1px solid var(--gray-300);border-radius:4px;font-size:12px;}',
     '.zc-conc-block{margin-bottom:10px;}',
     '.zc-conc-label{display:block;font-weight:700;color:#1e293b;font-size:13px;margin-bottom:5px;}',
@@ -2030,9 +2032,8 @@ function qcDoExport() {
     '.zc-redline-reason{margin:6px 0 8px!important;padding:8px 10px!important;}',
     '.zc-redline-reason .zc-rl-line{display:flex;align-items:center;gap:6px;flex-wrap:wrap;}',
     '.zc-redline-reason .zc-rl-line input[type=text]{flex:1;min-width:180px;}',
-    /* 外部 AI 复核：未展开时只是一个按钮 */
-    '.zc-extai-section{padding:10px 12px!important;}',
-    '.zc-extai-section .zc-extai-toggle{min-width:210px;}',
+    /* 外部 AI 复核：折叠按钮与确认栏按钮同一行 */
+    '.zc-extai-toggle{min-width:210px;}',
     '.zc-extai-pending{font-size:12px;color:#b45309;margin-left:6px;}',
     /* 20261129d-1) 顶部头部 + tab + 搜索栏固定（!important 覆盖 media 里的 relative/static） */
     /* 关键：overflow-x:hidden 会让 body 成为滚动容器从而使 sticky 失效，改用 clip 不创建滚动容器 */
@@ -2538,11 +2539,16 @@ function qcQualityResultHtml(r) {
         + '<div class="zc-conc-block"><label class="zc-conc-label">最终结论</label>'
         + '<textarea id="zcConcFinal" oninput="zcEditConc(\'final\',this.value)">' + escHtml(_cc.final || '') + '</textarea></div>';
       /* 20261129m) 外部 AI 复核（DeepSeek / 豆包）：默认折叠成一个按钮，位置在「确认保存并应用结论」之前。
-         隐藏口径：AI 结果先解析暂存，确认后随结论一起同步明细 / 看板 / 知识库 / 云端。 */
+         隐藏口径：AI 结果先解析暂存，确认后随结论一起同步明细 / 看板 / 知识库 / 云端。
+         20261130a：折叠按钮与确认/撤销按钮同一行，展开区在按钮行下方（同一个黄框内）。 */
       var _extOpen = !!window.__zcExtAiOpen;
-      html += '<div class="detail-section zc-extai-section" id="zcExternalAiBox">'
+      /* 口径说明（隐藏）：修改上方维度等级会自动更新得分与总等级；确认后同步明细 / 看板 / 知识库。 */
+      html += '<div class="zc-admin-edit">'
+        + '<div class="zc-admin-bar">'
         + '<button type="button" class="btn btn-outline btn-sm zc-extai-toggle" id="zcExtAiToggleBtn" onclick="zcExtAiToggle()">外部 AI 复核（DeepSeek / 豆包）' + (_extOpen ? ' ▾ 收起' : ' ▸ 展开') + '</button>'
-        + '<div id="zcExternalAiBody" style="display:' + (_extOpen ? 'block' : 'none') + ';margin-top:8px;">'
+        + '<button class="btn btn-primary btn-sm" id="zcApplyBtn" onclick="zcAdminApplyConclusion(' + index + ')">✓ 确认保存并应用结论</button>'
+        + '<button class="btn btn-outline btn-sm" onclick="zcResetConclusion(' + index + ')">撤销本次修改</button></div>'
+        + '<div id="zcExternalAiBody" class="zc-extai-body" style="display:' + (_extOpen ? 'block' : 'none') + ';">'
         + '<div style="font-size:12px;color:var(--gray-600);line-height:1.7;margin-bottom:8px;">复制本单<b>全部资料</b>（质检标准、等级规则、档位清单、禁忌词库、适用 SOP 清单、完整回邮原文）→ 粘贴到 DeepSeek / 豆包按同一套标准重检 → 把回复粘回下方，解析后需点「确认保存并应用结论」才生效。</div>'
         + '<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">'
         + '<button type="button" class="btn btn-outline btn-sm" id="zcCopyExtAiBtn" onclick="zcCopyExternalAiPrompt(' + index + ')">📋 复制本单资料</button>'
@@ -2554,10 +2560,6 @@ function qcQualityResultHtml(r) {
         + '<div style="margin-top:8px;"><button type="button" class="btn btn-outline btn-sm" onclick="zcApplyExternalAi(' + index + ')">✅ 应用 AI 结果</button>'
         + '<span class="zc-extai-pending" id="zcExtAiPending">' + (r._zcExternalAiDraft ? '已暂存，待点「确认保存并应用结论」生效' : '') + '</span></div>'
         + '</div></div>';
-      /* 口径说明（隐藏）：修改上方维度等级会自动更新得分与总等级；确认后同步明细 / 看板 / 知识库。 */
-      html += '<div class="zc-admin-edit">'
-        + '<div class="zc-admin-bar"><button class="btn btn-primary btn-sm" id="zcApplyBtn" onclick="zcAdminApplyConclusion(' + index + ')">✓ 确认保存并应用结论</button>'
-        + '<button class="btn btn-outline btn-sm" onclick="zcResetConclusion(' + index + ')">撤销本次修改</button></div></div>';
     } else {
       if (_cc.reply) html += '<div style="margin-bottom:8px;"><span style="font-weight:700;color:#1e293b;">回邮概况：</span>' + escHtml(_cc.reply) + '</div>';
       if (_cc.gradeWhy) html += '<div style="margin-bottom:8px;"><span style="font-weight:700;color:#1e293b;">为什么判「' + escHtml(r.grade || '') + '」：</span>' + escHtml(_cc.gradeWhy) + '</div>';
@@ -3549,6 +3551,154 @@ if (typeof window._qcAiBulkCheckpoint === 'function') {
       return ret;
     };
   }
+})();
+
+/* ---------- 20261130a) 非管理员「每日 9 点统一同步云端」闸门 ----------
+   需求（按字面）：除管理员外，任何更新都不立即写云端；先把结果落在本机（刷新/退出不丢），
+   每天只有早上 9 点这一次窗口把攒着的更新上传；9 点之后产生的更新等第二天 9 点。
+   管理员保持原样即时同步。口径只写注释，界面不显示说明。
+   实现：① 包装 cloudSaveState —— 非管理员只写本机缓存 + pending 快照 + 待传标记；
+        ② 包装 importAllData —— 云端拉取后把本机待传字段合并回来，并重写本机缓存（防刷新丢失）；
+        ③ 每分钟本地时间判断到点上传一次（零流量判断，只有真正上传才有网络）。 */
+(function () {
+  var PENDING_KEY = 'qc_nonadmin_pending_v1';       // { since, at, last }
+  var SNAP_KEY = 'qc_nonadmin_pending_snap_v1';     // 本机待传 payload 快照（LZ 压缩）
+  var gateReady = false;
+
+  function isAdminUser() {
+    try { return !!(typeof AUTH !== 'undefined' && AUTH && AUTH.role === 'admin'); } catch (e) { return false; }
+  }
+  function todayKey() {
+    var d = new Date();
+    return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2);
+  }
+  function readPending() {
+    try {
+      var o = JSON.parse(localStorage.getItem(PENDING_KEY) || 'null');
+      return o && typeof o === 'object' ? o : {};
+    } catch (e) { return {}; }
+  }
+  function writePending(o) { try { localStorage.setItem(PENDING_KEY, JSON.stringify(o || {})); } catch (e) {} }
+  function hasPending() { var p = readPending(); return !!(p.since && !p.last); }
+  function nextSyncText() {
+    var d = new Date();
+    if (d.getHours() >= 9) d.setDate(d.getDate() + 1);
+    d.setHours(9, 0, 0, 0);
+    return ('0' + (d.getMonth() + 1)).slice(-2) + '/' + ('0' + d.getDate()).slice(-2) + ' 09:00';
+  }
+
+  var realSave = (typeof window.cloudSaveState === 'function') ? window.cloudSaveState : null;
+  var realImport = (typeof window.importAllData === 'function') ? window.importAllData : null;
+
+  /* ② 云端拉取后把本机待传字段并回来，保证刷新/退出后自己的更新还在。
+     口径：只覆盖 results 上的字段（申诉/审核/AI 判分都落在这里），reply 从当前记录保留；
+     本机独有的记录也追加。缓存随后用本机合并后的 payload 重写，避免下一次秒开读到云端旧版。 */
+  function mergePendingBack() {
+    try {
+      var enc = localStorage.getItem(SNAP_KEY);
+      if (!enc || typeof LZString === 'undefined') return;
+      var json = LZString.decompressFromUTF16(enc);
+      if (!json) return;
+      var snap = JSON.parse(json);
+      if (!snap || !snap.results || !snap.results.length || typeof results === 'undefined') return;
+      var map = {}, i;
+      for (i = 0; i < snap.results.length; i++) map[getRecordKey(snap.results[i])] = snap.results[i];
+      var changed = false, seen = {};
+      for (i = 0; i < results.length; i++) {
+        var cur = results[i], key = getRecordKey(cur), sr = map[key];
+        seen[key] = true;
+        if (!sr) continue;
+        for (var k in sr) {
+          if (!Object.prototype.hasOwnProperty.call(sr, k)) continue;
+          if (k === 'reply' || k === '_part' || k === '_index') continue;
+          if (cur[k] !== sr[k]) { cur[k] = sr[k]; changed = true; }
+        }
+      }
+      for (i = 0; i < snap.results.length; i++) {
+        var s2 = snap.results[i], k2 = getRecordKey(s2);
+        if (seen[k2]) continue;
+        var copy = {}; for (var kk in s2) if (Object.prototype.hasOwnProperty.call(s2, kk)) copy[kk] = s2[kk];
+        results.push(copy); changed = true;
+      }
+      if (changed) {
+        try { renderDetailTable(); } catch (e) {}
+        try { if (typeof qcSyncDashboard === 'function') qcSyncDashboard(); else renderDashboard(); } catch (e) {}
+        try { qcRefreshAppealBadges(); } catch (e) {}
+      }
+      // 云端拉取会在 importAllData 之后用云端数据再写一次缓存；这里排队在本机合并后覆盖回来
+      setTimeout(function () {
+        try {
+          if (hasPending() && typeof cloudStatePayload === 'function' && typeof qcSaveCacheFromPayload === 'function') {
+            qcSaveCacheFromPayload(cloudStatePayload());
+          }
+        } catch (e) {}
+      }, 0);
+    } catch (e) {}
+  }
+
+  if (realImport) {
+    window.importAllData = function () {
+      var ret = realImport.apply(this, arguments);
+      try { if (arguments[1] === 'cloud' && hasPending()) mergePendingBack(); } catch (e) {}
+      return ret;
+    };
+  }
+
+  /* ① 非管理员的 cloudSaveState：只落本机，不打云端 */
+  if (realSave) {
+    window.cloudSaveState = function () {
+      if (isAdminUser() || window.__zcGateUploading === true) return realSave.apply(this, arguments);
+      try {
+        var payload = cloudStatePayload();
+        qcSaveCacheFromPayload(payload);                       // 本机缓存：刷新秒开不丢
+        try {
+          var slim = qcSlimPayloadString(payload);
+          if (slim && typeof LZString !== 'undefined') localStorage.setItem(SNAP_KEY, LZString.compressToUTF16(slim));
+        } catch (e) {}
+        var p = readPending(), nowIso = new Date().toISOString();
+        if (!p.since) p.since = nowIso;                         // 保留最早一次变更时间（决定 9 点窗口）
+        p.at = nowIso;
+        writePending(p);
+        try { setCloudStatus('已存本机 · ' + nextSyncText() + ' 同步云端', 'var(--warning)'); } catch (e) {}
+      } catch (e) {}
+      return Promise.resolve({ deferred: true });
+    };
+  }
+
+  /* ③ 到点上传：当前时间 >= 今天9点，且最早变更发生在今天9点之前，且今天还没成功传过 */
+  function dueNow() {
+    if (!hasPending() || !realSave) return false;
+    var now = new Date(), nine = new Date();
+    nine.setHours(9, 0, 0, 0);
+    if (now.getTime() < nine.getTime()) return false;
+    var p = readPending(), since = new Date(p.since).getTime();
+    if (!isFinite(since) || since >= nine.getTime()) return false;
+    if (p.last === todayKey()) return false;
+    return true;
+  }
+  function upload() {
+    if (!dueNow() || window.__zcGateUploading) return;
+    window.__zcGateUploading = true;
+    var pr;
+    try { pr = realSave(); } catch (e) { window.__zcGateUploading = false; return; }
+    Promise.resolve(pr).then(function () {
+      var p = readPending(); p.last = todayKey(); writePending(p);
+      try { localStorage.removeItem(SNAP_KEY); } catch (e) {}
+      try { setCloudStatus('本机更新已同步云端', 'var(--success)'); } catch (e) {}
+    }).catch(function () {
+      // 失败保留 pending，下一分钟重试；本机数据始终在
+      try { setCloudStatus('本次同步失败，稍后自动重试（本机数据已保留）', 'var(--danger)'); } catch (e) {}
+    }).finally(function () { window.__zcGateUploading = false; });
+  }
+  function start() {
+    if (gateReady) return;
+    gateReady = true;
+    setTimeout(upload, 5000);        // 9 点之后才打开页面的场景
+    setInterval(upload, 60000);      // 每分钟只做本地时间判断
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function(){ setTimeout(start, 0); });
+  else start();
+  window.zcNonAdminGate = { isAdminUser: isAdminUser, dueNow: dueNow, upload: upload, readPending: readPending, hasPending: hasPending, mergePendingBack: mergePendingBack };
 })();
 </script>
 
