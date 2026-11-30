@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>质检看板 · 本机数据自检与修复</title>
+<style>
+  :root{--ink:#1f2937;--gray:#6b7280;--line:#e5e7eb;--bg:#f6f7f9;--ok:#0f9d58;--warn:#b45309;--danger:#dc2626;--blue:#2563eb}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.65 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;padding:28px 16px 60px}
+  .wrap{max-width:760px;margin:0 auto}
+  h1{font-size:19px;margin:0 0 4px}
+  .sub{color:var(--gray);font-size:12.5px;margin-bottom:18px}
+  .card{background:#fff;border:1px solid var(--line);border-radius:12px;padding:18px 20px;margin-bottom:14px}
+  .verdict{font-size:15px;font-weight:600;margin-bottom:8px}
+  .verdict.bad{color:var(--danger)}.verdict.good{color:var(--ok)}.verdict.warn{color:var(--warn)}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  td{padding:7px 4px;border-bottom:1px solid #f1f2f4;vertical-align:top}
+  td.k{color:var(--gray);width:44%}
+  td.v{font-weight:600;word-break:break-all}
+  .btns{display:flex;gap:10px;flex-wrap:wrap;margin-top:4px}
+  button{border:0;border-radius:9px;padding:11px 18px;font-size:14px;font-weight:600;cursor:pointer;font-family:inherit}
+  .primary{background:var(--blue);color:#fff}
+  .ghost{background:#fff;border:1px solid var(--line);color:var(--ink)}
+  .hint{color:var(--gray);font-size:12.5px;margin-top:10px;line-height:1.7}
+  pre{background:#0f172a;color:#d7e0ef;border-radius:10px;padding:12px;font-size:12px;overflow:auto;max-height:230px;white-space:pre-wrap;word-break:break-all}
+  .pill{display:inline-block;padding:1px 8px;border-radius:20px;font-size:12px;font-weight:600}
+  .pill.bad{background:#fee2e2;color:#b91c1c}.pill.good{background:#dcfce7;color:#15803d}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>质检看板 · 本机数据自检</h1>
+  <div class="sub">这个页面不修改任何数据，只读本机缓存并与云端对账。确认问题后可一键修复。</div>
+
+  <div class="card" id="verdictCard">
+    <div class="verdict" id="verdict">正在检查…</div>
+    <div class="hint" id="verdictHint"></div>
+  </div>
+
+  <div class="card">
+    <table id="tbl">
+      <tr><td class="k">本机缓存</td><td class="v" id="vCache">检查中…</td></tr>
+      <tr><td class="k">本机缓存里的“待AI判分”</td><td class="v" id="vCachePend">—</td></tr>
+      <tr><td class="k">云端最新更新时间</td><td class="v" id="vCloudUpd">—</td></tr>
+      <tr><td class="k">云端总条数 / 待AI判分</td><td class="v" id="vCloudCount">—</td></tr>
+      <tr><td class="k">本机记录的时间戳基线</td><td class="v" id="vBase">—</td></tr>
+      <tr><td class="k">当前页面加载的脚本</td><td class="v" id="vScript">—</td></tr>
+    </table>
+  </div>
+
+  <div class="card">
+    <div class="btns">
+      <button class="primary" id="btnFix">修复本机数据并打开看板</button>
+      <button class="ghost" id="btnCopy">复制诊断信息</button>
+      <button class="ghost" id="btnRecheck">重新检查</button>
+    </div>
+    <div class="hint">
+      修复做的事：清掉本机「旧数据快照 / 时间戳基线」，然后强制从云端重新下载一份。
+      不会动你的 API Key、模型配置、组织架构、知识库、筛选状态，也不会删云端任何数据。
+    </div>
+  </div>
+
+  <div class="card" style="padding:14px 18px">
+    <div class="sub" style="margin:0 0 6px">诊断原始信息</div>
+    <pre id="raw">—</pre>
+  </div>
+</div>
+
+<script src="libs/lz-string.min.js"></script>
+<script>
+(function () {
+  var SB = 'https://qmbindivbsgpphxwsdca.supabase.co';
+  var KEY = 'sb_publishable_YXFTpPneT4-eK7Cjf4Y66w_vHqasFWh';
+  var CACHE_KEY = 'qc_dashboard_cache_v2';
+  var HASH_KEY = 'qc_dashboard_cache_hash_v2';
+  var UPD_KEY = 'qc_main_updated_at_v1';
+  // 只清“数据类”键；配置类一律保留
+  var KEEP = {
+    'qc_ai_primary_mode_v1': 1, 'qc_ai_provider_v1': 1, 'qc_ai_zhipu_key_v1': 1,
+    'qc_ai_custom_model_v1': 1, 'qc_ai_custom_url_v1': 1, 'qc_ai_device_id_v1': 1,
+    'qc_org_data': 1, 'qc_kb_authoritative_v1': 1, 'qc_kb_deleted_v1': 1, 'qc_kb_snapshots_v1': 1,
+    'qc_reviewer_v1': 1, 'qc_session_v1': 1, 'qc_amz_cred': 1, 'qc_offline_banner_closed_v1': 1
+  };
+  function isKeep(k) { return KEEP[k] || /^qc_ai_key_/.test(k) || /^qc_ai_.*_key_v1$/.test(k); }
+  function el(id) { return document.getElementById(id); }
+  function pendingOf(results) {
+    var p = 0; for (var i = 0; i < results.length; i++) { var r = results[i]; if (r && (r.aiPending || r.grade === '待AI判分')) p++; } return p;
+  }
+  function readCache() {
+    var enc = null; try { enc = localStorage.getItem(CACHE_KEY); } catch (e) {}
+    if (!enc) return { ok: false, len: 0 };
+    try {
+      var json = LZString.decompressFromUTF16(enc);
+      if (!json) return { ok: false, len: enc.length };
+      var d = JSON.parse(json);
+      return { ok: true, len: enc.length, total: (d.results || []).length, pend: pendingOf(d.results || []), fin: (d.results || []).filter(function (r) { return r.aiFinalized === true; }).length };
+    } catch (e) { return { ok: false, len: enc.length, err: String(e && e.message || e) }; }
+  }
+  function fetchCloud() {
+    return fetch(SB + '/rest/v1/qc_dashboard_state?state_key=eq.main&select=state_json,updated_at', {
+      headers: { apikey: KEY, Authorization: 'Bearer ' + KEY }
+    }).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }).then(function (rows) {
+      var row = rows && rows[0]; if (!row || !row.state_json) throw new Error('云端没有 main 数据行');
+      var raw = row.state_json, d;
+      if (raw.indexOf('LZ1:') === 0) d = JSON.parse(LZString.decompressFromBase64(raw.slice(4)));
+      else d = JSON.parse(raw);
+      return { upd: row.updated_at, total: (d.results || []).length, pend: pendingOf(d.results || []), fin: (d.results || []).filter(function (r) { return r.aiFinalized === true; }).length };
+    });
+  }
+  var STATE = {};
+  function run() {
+    el('verdict').className = 'verdict'; el('verdict').textContent = '正在检查…';
+    el('vCloudUpd').textContent = '正在从云端读取（约 840KB，需几秒）…';
+    el('vCloudCount').textContent = '读取中…';
+    var cloudP = fetchCloud();
+    var cache = readCache();
+    var base = ''; try { base = localStorage.getItem(UPD_KEY) || ''; } catch (e) {}
+    var hash = ''; try { hash = localStorage.getItem(HASH_KEY) || ''; } catch (e) {}
+    el('vCache').textContent = cache.ok ? (cache.total + ' 条（缓存体积 ' + Math.round(cache.len / 1024) + ' KB）') : (cache.len ? '缓存存在但解析失败（' + cache.len + ' 字符）' : '没有本机数据缓存');
+    el('vCachePend').textContent = cache.ok ? (cache.pend + ' 条' + (cache.pend ? ' ⚠' : '')) : '—';
+    el('vBase').textContent = base || '（空）';
+    el('vScript').textContent = '检查中…';
+
+    fetch('./index.html?probe=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.text(); }).then(function (html) {
+      var m = html.match(/app2026\d{4}[a-z]+\.js\?v=[\w]+/);
+      el('vScript').textContent = m ? m[0] : '未识别（可能拿到的是旧页面）';
+      STATE.script = m ? m[0] : '';
+    }).catch(function () { el('vScript').textContent = '读取失败'; });
+
+    cloudP.then(function (c) {
+      STATE.cloud = c; STATE.cache = cache; STATE.base = base; STATE.hash = hash;
+      el('vCloudUpd').textContent = new Date(c.upd).toLocaleString('zh-CN', { hour12: false }) + '（' + c.upd + '）';
+      el('vCloudCount').textContent = c.total + ' 条 / ' + c.pend + ' 条待判分';
+
+      var v = el('verdict'), hint = el('verdictHint');
+      if (c.pend > 0) {
+        v.className = 'verdict warn'; v.textContent = '云端本身还有 ' + c.pend + ' 条待AI判分';
+        hint.innerHTML = '这是云端数据的问题，不是本机缓存。点下面的「修复本机数据」不会清掉它们，需要管理员在「质检标准」页重跑这几条。';
+      } else if (cache.ok && cache.pend > 0) {
+        v.className = 'verdict bad'; v.textContent = '本机存的是旧快照：' + cache.pend + ' 条“待AI判分”，云端其实已经全部判完';
+        hint.innerHTML = '云端共 ' + c.total + ' 条、待判分 0 条，<span class="pill good">数据是好的</span>；你这台机器打开时读到的是本机旧缓存。点「修复本机数据」即可，一次性解决。';
+      } else if (!cache.ok) {
+        v.className = 'verdict warn'; v.textContent = '本机没有可用缓存（会直接从云端下载）';
+        hint.innerHTML = '点「修复本机数据并打开看板」即可正常打开。';
+      } else {
+        v.className = 'verdict good'; v.textContent = '本机缓存与云端一致';
+        hint.innerHTML = '本机 ' + cache.total + ' 条、待判分 ' + cache.pend + ' 条；云端 ' + c.total + ' 条、待判分 ' + c.pend + ' 条。若页面显示仍不对，点「修复本机数据」强制重下。';
+      }
+      dump();
+    }).catch(function (e) {
+      el('vCloudUpd').textContent = '读取失败：' + (e && e.message || e);
+      el('vCloudCount').textContent = '—';
+      var v = el('verdict'); v.className = 'verdict warn'; v.textContent = '连不上云端（本机网络或额度问题）';
+      el('verdictHint').textContent = '请把下面的诊断信息截图发我。';
+      dump();
+    });
+  }
+  function dump() {
+    var keys = [];
+    try { for (var i = 0; i < localStorage.length; i++) { var k = localStorage.key(i); if (k && k.indexOf('qc_dashboard_cache_v2') !== 0) keys.push(k + '=' + (localStorage.getItem(k) || '').length); } } catch (e) {}
+    el('raw').textContent = JSON.stringify({
+      cache: STATE.cache, cloud: STATE.cloud, baseline: STATE.base, script: STATE.script,
+      keys: keys.sort()
+    }, null, 1);
+  }
+  el('btnRecheck').onclick = run;
+  el('btnCopy').onclick = function () {
+    var t = el('raw').textContent;
+    if (navigator.clipboard) navigator.clipboard.writeText(t).then(function () { el('btnCopy').textContent = '已复制'; setTimeout(function () { el('btnCopy').textContent = '复制诊断信息'; }, 1500); });
+  };
+  el('btnFix').onclick = function () {
+    var removed = 0;
+    try {
+      var todel = [];
+      for (var i = 0; i < localStorage.length; i++) {
+        var k = localStorage.key(i);
+        if (!k) continue;
+        if (k.indexOf('qc_') !== 0) continue;
+        if (isKeep(k)) continue;
+        todel.push(k);
+      }
+      for (var j = 0; j < todel.length; j++) { try { localStorage.removeItem(todel[j]); removed++; } catch (e) {} }
+    } catch (e) {}
+    el('btnFix').textContent = '已清理 ' + removed + ' 项，正在打开看板…';
+    setTimeout(function () { location.replace('./?v=' + Date.now()); }, 400);
+  };
+  run();
+})();
+</script>
+</body>
+                                         </html>
