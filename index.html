@@ -1734,7 +1734,7 @@ table.qc-basic-info-table td { padding:2px 10px !important; line-height:1.2 !imp
 .qc-export-opt:hover { background:var(--gray-50); }
 .qc-export-opt input { margin-top:3px; }
 </style>
-<script src="app20261130ai.js?v=20261130ai"></script>
+<script src="app20261130aj.js?v=20261130aj"></script>
 <script>
 /* ===== 20261127 UI 增量覆盖（小文件，避免大文件网页提交失败） =====
  * 在主 app20261117h.js 之后加载，覆盖本轮改动的函数。
@@ -1800,6 +1800,9 @@ function buildReplyDataBlockHtml(r, boxId) {
 function showDetail(index) {
   var r = results[index];
   if (!r) return;
+  /* 20261130aj) 回邮正文/AI原文已拆到独立行，字段缺失时先按单拉取，拉完回调重渲染本弹窗。
+     口径隐藏在注释里，界面不显示。 */
+  if (typeof qcEnsureDetailLoaded === 'function' && qcEnsureDetailLoaded(r, function(){ showDetail(index); })) return;
   normalizeResultAppeal(r);
   var html = '<div class="detail-section"><h4>基本信息</h4><table class="data-table qc-basic-info-table" style="font-size:13px;">';
   html += '<tr><td style="width:100px;font-weight:600;">组别</td><td>' + escHtml(getGroupByAgent(r.agent)) + '</td></tr>';
