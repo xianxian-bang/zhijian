@@ -4887,38 +4887,61 @@ if (typeof window._qcAiBulkCheckpoint === 'function') {
    问题：反复刷新 / 短时间内多次打开，每次探针只要 updated_at 有变化就再下 2.5MB；
         而 updated_at 会被任何设备的写操作刷新，导致「看起来每次都全量拉取」。
    改法：记住最近一次「云端整包成功落地」的时间（qc_boot_snap_at_v1）。
-        20261130s：宽限期由 5 分钟延长到 1 小时；1 小时内有本机快照时，
-        开机自动拉取（非 force）直接跳过整包下载，界面照常显示快照；
-        手动「🔄 强制同步」走 force=true 不受影响，今天的 9 点闸门上传也不受影响。
-        用户/申诉等小行照常读，只省 main 大包。1 小时后恢复原探针逻辑，保证跨设备更新仍能进来。 */
+        20261130s：宽限期由 5 分钟延长到 1 小时；
+        20261130q（本次修正）：宽限期内先用 51B 探针比对云端 main.updated_at 与本机基线，
+        「云端没更新」才跳过整包（继续零下载，流量防护不退化）；
+        「云端有更新」（比如 AI 判完一次性同步）立即放行一次全量拉取，
+        不再让同事打开链接仍看到几小时前的旧快照。探针失败时保守放行，避免漏数据。
+        手动「🔄 强制同步」走 force=true 不受影响，9 点闸门上传也不受影响。
+        用户/申诉等小行照常读，只省 main 大包。 */
 (function () {
-  var GRACE_MS = 60 * 60 * 1000, KEY = 'qc_boot_snap_at_v1';
+  var GRACE_MS = 60 * 60 * 1000, KEY = 'qc_boot_snap_at_v1', UPD_KEY = 'qc_main_updated_at_v1';
   function grace() {
     try {
       var t = Number(localStorage.getItem(KEY) || 0);
       return !!localStorage.getItem('qc_dashboard_cache_v2') && t > 0 && (Date.now() - t) < GRACE_MS;
     } catch (e) { return false; }
   }
+  function cachedUpd() { try { return localStorage.getItem(UPD_KEY) || ''; } catch (e) { return ''; } }
+  // 宽限期内只做一次轻量探针；云端 updated_at 变了才放行整包，没变继续免下载。
+  function cloudChanged() {
+    if (typeof qcProbeMainUpd !== 'function') return Promise.resolve(false);
+    return qcProbeMainUpd(true).then(function (upd) {
+      return !!upd && upd !== 'EMPTY' && upd !== cachedUpd();
+    }).catch(function () { return true; });
+  }
   var _origFetch = window.qcFetchLatestAndRefresh;
   if (typeof _origFetch === 'function') {
-    window.qcFetchLatestAndRefresh = function (force) {
+    window.qcFetchLatestAndRefresh = function () {
+      var args = arguments, force = args[0];
       if (!force && grace()) {
-        try { setCloudStatus('已显示本机快照 · 1 小时内不重复下载云端', 'var(--success)'); } catch (e) {}
-        return Promise.resolve(false);
+        return cloudChanged().then(function (changed) {
+          if (!changed) {
+            try { setCloudStatus('已显示本机快照 · 云端无更新', 'var(--success)'); } catch (e) {}
+            return false;
+          }
+          return _origFetch.apply(window, args);
+        });
       }
-      return _origFetch.apply(this, arguments);
+      return _origFetch.apply(window, args);
     };
   }
   var _origLoad = window.cloudLoadState;
   if (typeof _origLoad === 'function') {
     window.cloudLoadState = function () {
+      var args = arguments;
       if (grace()) {
         try { if (typeof qcCloudLoadUsers === 'function') qcCloudLoadUsers(); } catch (e) {}
         try { if (typeof qcCloudLoadAppealReads === 'function') qcCloudLoadAppealReads(); } catch (e) {}
-        try { setCloudStatus('已显示本机快照 · 1 小时内不重复下载云端', 'var(--success)'); } catch (e) {}
-        return Promise.resolve();
+        return cloudChanged().then(function (changed) {
+          if (!changed) {
+            try { setCloudStatus('已显示本机快照 · 云端无更新', 'var(--success)'); } catch (e) {}
+            return;
+          }
+          return _origLoad.apply(window, args);
+        });
       }
-      return _origLoad.apply(this, arguments);
+      return _origLoad.apply(window, args);
     };
   }
   var _origImport = window.importAllData;
