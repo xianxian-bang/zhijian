@@ -4924,12 +4924,19 @@ if (typeof window._qcAiBulkCheckpoint === 'function') {
       if (!upd || upd === 'EMPTY') return true;
       if (upd !== cachedUpd()) return true;
       var land = landedHash(), cur = curHash();
+      if (!land) return true;                       // 存量机器首次运行：无落地基线，放行一次建立基线
       if (land && cur && cur !== land) return true; // 本机被动过（未同步）→ 必须拉云端覆盖
       return false;
     }).catch(function () { return true; });
   }
-  // 放行前清掉可能被污染的基线，确保 ar.js 内部探针也不会再次短路（cloudLoadState 无 force 参数）
-  function clearBaseline() { try { localStorage.removeItem(UPD_KEY); } catch (e) {} }
+  // 放行前清掉可能被污染的基线 + 缓存 hash：
+  // ① 清 UPD_KEY 确保 ar.js 内部探针不再短路（cloudLoadState 无 force 参数）；
+  // ② 清 QC_CACHE_HASH_KEY 确保 ar.js:1568 的 hash 短路不生效，必定走 importAllData('cloud')
+  //    完整落地并写入 LAND_KEY，否则存量机器每次都要强制下载、流量防护失效。
+  function clearBaseline() {
+    try { localStorage.removeItem(UPD_KEY); } catch (e) {}
+    try { localStorage.removeItem('qc_dashboard_cache_hash_v2'); } catch (e) {}
+  }
   function setFreshStatus() { try { setCloudStatus('数据已是最新', 'var(--success)'); } catch (e) {} }
   var _origFetch = window.qcFetchLatestAndRefresh;
   if (typeof _origFetch === 'function') {
