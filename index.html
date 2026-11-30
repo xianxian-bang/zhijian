@@ -1725,7 +1725,7 @@ table.qc-basic-info-table td { padding:2px 10px !important; line-height:1.2 !imp
 .qc-export-opt:hover { background:var(--gray-50); }
 .qc-export-opt input { margin-top:3px; }
 </style>
-<script src="app20261130ab.js?v=20261130ab"></script>
+<script src="app20261130af.js?v=20261130af"></script>
 <script>
 /* ===== 20261127 UI 增量覆盖（小文件，避免大文件网页提交失败） =====
  * 在主 app20261117h.js 之后加载，覆盖本轮改动的函数。
@@ -3019,20 +3019,33 @@ function zcReplyPromptText(index, fbmMap) {
   var neg = f ? (qcFbmHasX(f.neg) ? '是' : '否') : '否';
   var az = f ? ((qcFbmHasX(f.az) || qcFbmHasX(f.cb)) ? '是' : '否') : '否';
   var parts = [];
-  parts.push('【任务】你是资深亚马逊客服主管。请根据下面的原始往来，写一条正确且优秀的客服回邮草稿：专业共情、明确已采取的具体动作与时间点、形成闭环，不承诺无法兑现的内容，不使用平台禁忌语，语言与买家来信保持一致。');
-  /* 20261130ad) 用户反馈：AI 只给一封外语邮件，看不出是针对哪一封来信、什么情况。
-     要求先用中文交代场景再输出回邮；输出格式写进提示词，界面不显示口径。 */
-  parts.push('【输出格式（必须严格遵守）】\n① 开头先用中文写一段「本单情况」，2~4 行内说明：这是针对买家哪一封来信、哪一种情况（退货后未收到退款 / 退款到账时间 / AZ索赔 / 中差评 / 补件补发 / 查件物流 / 其他）的回复；列出平台单号、退款或补发状态、AZ、中差评、客户情绪；并引用买家来信里的一句关键原文（保留原文语种）便于定位是哪一封。\n② 空一行后，再输出完整回邮正文，语种与买家来信保持一致。\n③ 中文说明只写这一次，回邮正文里不要再写中文；不要输出解释、标题或代码块。');
+  var _bt = (typeof rcBizType === 'function') ? rcBizType(r) : (r.bizType || '邮件');
+  var _isAppealType = (_bt === 'AZ' || _bt === '中差评');
+  parts.push('【任务】你是资深亚马逊客服主管。请根据下面的原始往来，逐封给出「原回邮」与「优化后回邮」的对照，并总结一份可复用的中文回邮模板。'
+    + (_isAppealType
+      ? '本单为' + _bt + '申诉：回邮数据是卖家与亚马逊的沟通过程（AZ 围绕商城交易保障索赔，中差评围绕负面反馈），质检看的是申诉是否达标，不是与买家沟通是否达标。优化目标是让申诉理由充分、凭证齐全、诉求明确、符合平台申诉要求。'
+      : '优化目标：专业共情、明确已采取的具体动作与时间点、形成闭环，不承诺无法兑现的内容，不使用平台禁忌语，语言与买家来信保持一致。'));
+  /* 20261130af) 用户反馈：只优化一封固定模板看不出针对哪封来信，也看不到改前改后。
+     要求先用中文交代场景，再对每一封客服回邮逐封列出【原回邮】与【优化后回邮】，最后给中文模板；输出格式写进提示词，界面不显示口径。 */
+  parts.push('【输出格式（必须严格遵守）】\n① 开头先用中文写一段「本单情况」，2~4 行内说明：这是针对买家哪一封来信、哪一种情况（退货后未收到退款 / 退款到账时间 / AZ索赔 / 中差评 / 补件补发 / 查件物流 / 其他）的回复；列出平台单号、业务类型、退款或补发状态、AZ、中差评、客户情绪；并引用买家来信里的一句关键原文（保留原文语种）便于定位是哪一封。'
+    + '\n② 然后逐封对照输出，原始往来里有几封客服回邮就写几组，不要只优化一封，也不要合并成一封：'
+    + '\n【第N封·原回邮】该封原文照抄（保留原语种）'
+    + '\n【第N封·优化后回邮】该封改写后的完整正文（语种与该封原文一致）'
+    + '\n③ 最后输出【中文模板】：用中文总结这类情况的正确/优秀回邮模板（分步骤写清楚该说什么，可带占位符），供以后直接套用。'
+    + '\n④ 中文只出现在①的「本单情况」与③的「中文模板」里；②的回邮正文保持原语种，不要输出解释、标题或代码块。');
   parts.push('【本单信息】\n平台单号：' + (r.order || '-')
     + '\n账号：' + (r.account || '-')
     + '\n客服：' + (r.agent || '-')
     + '\n日期：' + (r.date || '-')
-    + '\n业务类型：' + (r.bizType || '邮件')
+    + '\n业务类型：' + _bt
     + '\n退货：' + (function () { try { return rcReturnInfo(r) || '无'; } catch (e) { return '无'; } })()
     + '\n客户情绪：' + (function () { try { return rcCustEmotion(r) || '无'; } catch (e) { return '无'; } })()
     + '\n中差评：' + neg + '\nAZ：' + az);
-  if (r.customer) parts.push('【顾客来信原文】\n' + r.customer);
-  if (r.reply) parts.push('【现有回邮往来原文】\n' + r.reply);
+  if (r.customer) parts.push('【' + (_isAppealType ? '买家问题/评价内容' : '顾客来信原文') + '】\n' + r.customer);
+  if (_isAppealType) {
+    var _appeal = (function () { try { return qcRawField(r, 'appealContent') || r.reply || ''; } catch (e) { return r.reply || ''; } })();
+    if (_appeal) parts.push('【与亚马逊的申诉往来原文】\n' + _appeal);
+  } else if (r.reply) parts.push('【现有回邮往来原文】\n' + r.reply);
   var issues = [];
   if (Array.isArray(r.issues)) issues = r.issues.map(function (x) { return typeof x === 'string' ? x : JSON.stringify(x); });
   if (r.details) Object.keys(r.details).forEach(function (k) {
