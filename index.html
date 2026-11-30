@@ -461,6 +461,8 @@ table.ql-table tr:hover td { background: var(--gray-50); }
    之前整条 bar 滚动，窄屏下筛选块的内容会溢出到角标底下互相压字。 */
 #tab-detail .filter-bar { overflow:visible; }
 #tab-detail .filter-line { overflow-x:auto; overflow-y:hidden; scrollbar-width:thin; }
+/* 20261130v) 下拉面板被 .filter-line 的 overflow-y:hidden 裁切：展开时临时放开，收起恢复 */
+#tab-detail .filter-line.msel-open { overflow: visible !important; }
 #tab-detail .filter-line .fblock { gap:5px; padding:6px 6px; }
 #tab-detail .filter-line .filter-item label { font-size:12px; }
 #tab-detail .filter-line .filter-item select, #tab-detail .filter-line .msel-btn { min-width:66px; padding:4px 5px; font-size:11.5px; }
@@ -1719,7 +1721,7 @@ table.qc-basic-info-table td { padding:2px 10px !important; line-height:1.2 !imp
 .qc-export-opt:hover { background:var(--gray-50); }
 .qc-export-opt input { margin-top:3px; }
 </style>
-<script src="app20261117h.js?v=20261127c3"></script>
+<script src="app20261130v.js?v=20261130v"></script>
 <script>
 /* ===== 20261127 UI 增量覆盖（小文件，避免大文件网页提交失败） =====
  * 在主 app20261117h.js 之后加载，覆盖本轮改动的函数。
