@@ -4882,107 +4882,30 @@ if (typeof window._qcAiBulkCheckpoint === 'function') {
   try { zcSyncBulkBadge(); } catch (e) {}
 })();
 
-/* 20261130p) 快照优先 + 短时免拉取（出口流量防护；口径只写注释，界面不显示说明）：
-   现状：DOMContentLoaded 已经 qcLoadCacheFast() 先渲染本机快照，60ms 后再updated_at探针决定是否全量。
-   问题：反复刷新 / 短时间内多次打开，每次探针只要 updated_at 有变化就再下 2.5MB；
-        而 updated_at 会被任何设备的写操作刷新，导致「看起来每次都全量拉取」。
-   改法：记住最近一次「云端整包成功落地」的时间（qc_boot_snap_at_v1）。
-        20261130s：宽限期由 5 分钟延长到 1 小时；
-        20261130q：宽限期内先用 51B 探针比对云端 main.updated_at 与本机基线，
-        「云端没更新」才跳过整包（继续零下载，流量防护不退化）。
-        20261130as（本次修正）：只比时间戳会被污染的基线骗到——基线在 ar.js:1554
-        解析/落地缓存之前就写入，一旦后续失败，本机缓存还是旧的、基线却等于云端，
-        于是各台机器永远显示各自的旧快照（201/510/952 各不相同）。
-        升级为双校验：时间戳一致「且」本机数据 slim hash == 上次云端落地 hash 才免下载；
-        只要本机数据被改过（导入/判分未同步），即使时间戳一致也清基线 + 强制拉一次云端，
-        保证所有人打开看到同一份最新数据。探针失败同样保守放行。
-        手动「🔄 强制同步」走 force=true 不受影响，9 点闸门上传也不受影响。
-        用户/申诉等小行照常读，只省 main 大包。 */
+/* 20261130at) 取消一切"免下载"判断，改为每次打开强制拉一次云端全量。
+   历史教训（aq/as 连续返工）：时间戳基线 qc_main_updated_at_v1 会被任何设备的写操作、
+   失败落地污染——本机缓存是旧的、基线却等于云端，探针永远判"无更新"，于是各台机器
+   各看各的旧快照（201/510/952）、AI 判完的结果迟迟不同步。任何基于该基线的判断都不可靠。
+   现在启动时清掉全部探针/基线键，让 ar.js 内部探针自然失效，必走一次完整下载 +
+   importAllData('cloud') 全量替换，所有人打开都看到同一份云端最新数据。
+   代价：每次打开约 840KB（月均 0.7GB，5GB 额度的 14%，可接受），换数据一致性。
+   qcFetchLatestAndRefresh 与 cloudLoadState 共用单例下载，不会重复拉取。
+   手动"强制同步"、9 点申诉闸门、AI 判分进行中的本地数据均不受影响。 */
 (function () {
-  var GRACE_MS = 60 * 60 * 1000, KEY = 'qc_boot_snap_at_v1', UPD_KEY = 'qc_main_updated_at_v1', LAND_KEY = 'qc_cloud_landed_hash_v1';
-  function grace() {
-    try {
-      var t = Number(localStorage.getItem(KEY) || 0);
-      return !!localStorage.getItem('qc_dashboard_cache_v2') && t > 0 && (Date.now() - t) < GRACE_MS;
-    } catch (e) { return false; }
+  var KEYS = ['qc_main_updated_at_v1', 'qc_dashboard_cache_hash_v2',
+              'qc_boot_snap_at_v1', 'qc_cloud_landed_hash_v1'];
+  function clearBaselines() {
+    for (var i = 0; i < KEYS.length; i++) {
+      try { localStorage.removeItem(KEYS[i]); } catch (e) {}
+    }
   }
-  function cachedUpd() { try { return localStorage.getItem(UPD_KEY) || ''; } catch (e) { return ''; } }
-  function landedHash() { try { return localStorage.getItem(LAND_KEY) || ''; } catch (e) { return ''; } }
-  // 本机当前数据的 slim hash。必须用 cloudStatePayload() 取完整 state，
-  // 口径才与 importAllData(data,'cloud') 落地时记的 LAND_KEY 一致；算失败返回空串=放行。
-  function curHash() {
-    try {
-      if (typeof qcStateHash !== 'function' || typeof qcSlimPayloadString !== 'function') return '';
-      if (typeof cloudStatePayload !== 'function') return '';
-      return qcStateHash(qcSlimPayloadString(cloudStatePayload()));
-    } catch (e) { return ''; }
-  }
-  // 双校验：时间戳变了、探针异常、或本机数据≠上次云端落地数据，都要放行整包。
-  function cloudChanged() {
-    if (typeof qcProbeMainUpd !== 'function') return Promise.resolve(true);
-    return qcProbeMainUpd(true).then(function (upd) {
-      if (!upd || upd === 'EMPTY') return true;
-      if (upd !== cachedUpd()) return true;
-      var land = landedHash(), cur = curHash();
-      if (!land) return true;                       // 存量机器首次运行：无落地基线，放行一次建立基线
-      if (land && cur && cur !== land) return true; // 本机被动过（未同步）→ 必须拉云端覆盖
-      return false;
-    }).catch(function () { return true; });
-  }
-  // 放行前清掉可能被污染的基线 + 缓存 hash：
-  // ① 清 UPD_KEY 确保 ar.js 内部探针不再短路（cloudLoadState 无 force 参数）；
-  // ② 清 QC_CACHE_HASH_KEY 确保 ar.js:1568 的 hash 短路不生效，必定走 importAllData('cloud')
-  //    完整落地并写入 LAND_KEY，否则存量机器每次都要强制下载、流量防护失效。
-  function clearBaseline() {
-    try { localStorage.removeItem(UPD_KEY); } catch (e) {}
-    try { localStorage.removeItem('qc_dashboard_cache_hash_v2'); } catch (e) {}
-  }
-  function setFreshStatus() { try { setCloudStatus('数据已是最新', 'var(--success)'); } catch (e) {} }
-  var _origFetch = window.qcFetchLatestAndRefresh;
-  if (typeof _origFetch === 'function') {
-    window.qcFetchLatestAndRefresh = function () {
-      var args = arguments, force = args[0];
-      if (!force && grace()) {
-        return cloudChanged().then(function (changed) {
-          if (!changed) { setFreshStatus(); return false; }
-          clearBaseline();
-          return _origFetch.call(window, true); // force=true 跳过内部节流与探针，确保真正拉取
-        });
-      }
-      return _origFetch.apply(window, args);
-    };
-  }
-  var _origLoad = window.cloudLoadState;
-  if (typeof _origLoad === 'function') {
-    window.cloudLoadState = function () {
-      var args = arguments;
-      if (grace()) {
-        try { if (typeof qcCloudLoadUsers === 'function') qcCloudLoadUsers(); } catch (e) {}
-        try { if (typeof qcCloudLoadAppealReads === 'function') qcCloudLoadAppealReads(); } catch (e) {}
-        return cloudChanged().then(function (changed) {
-          if (!changed) { setFreshStatus(); return; }
-          clearBaseline();
-          return _origLoad.apply(window, args);
-        });
-      }
-      return _origLoad.apply(window, args);
-    };
-  }
-  var _origImport = window.importAllData;
-  if (typeof _origImport === 'function') {
-    window.importAllData = function (data, source) {
-      var ret = _origImport.apply(this, arguments);
-      if (source === 'cloud') {
-        try { localStorage.setItem(KEY, String(Date.now())); } catch (e) {}
-        // 记录本次云端落地数据的 slim hash，作为下次「本机是否被改过」的基线
-        try {
-          if (typeof qcStateHash === 'function' && typeof qcSlimPayloadString === 'function' && data) {
-            localStorage.setItem(LAND_KEY, qcStateHash(qcSlimPayloadString(data)));
-          }
-        } catch (e) {}
-      }
-      return ret;
-    };
+  // 立即清一次：覆盖 initCloudBase 认证后触发的 cloudLoadState()
+  clearBaselines();
+  // DOMContentLoaded 时再清一次：覆盖 ar.js:12079 的 qcFetchLatestAndRefresh(false)
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', clearBaselines);
+  } else {
+    clearBaselines();
   }
 })();
 </script>
