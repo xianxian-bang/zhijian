@@ -450,9 +450,6 @@ table.ql-table tr:hover td { background: var(--gray-50); }
 #tab-detail .filter-line .filter-item { display:flex; align-items:center; gap:4px; }
 #tab-detail .filter-line .filter-item label { margin-right:0; letter-spacing:0; }
 #tab-detail .filter-line .filter-item select, #tab-detail .filter-line .msel-btn { min-width:78px; }
-/* 20261130n) 日期搜索：紧凑单行，两个 date 输入 + 波浪号，不换行 */
-#tab-detail .filter-line .zc-date-filter input[type=date] { width:104px; height:30px; padding:2px 4px; font-size:12px; min-width:0; }
-#tab-detail .filter-line .zc-date-filter { gap:3px; }
 /* 20261130q) 日期选完即筛选（onchange 已接）；再压缩一档，确保同一行里「批量粘贴」不被挤出屏幕。
    口径只写注释：不换行、不新增按钮；实在放不下时整条筛选栏横向滚动，不折成第二行。
    20261130t) 日期框改为自动带出区间后要能显示完整日期（84px 会裁掉末位），故加宽到 92px、
@@ -466,8 +463,9 @@ table.ql-table tr:hover td { background: var(--gray-50); }
 #tab-detail .filter-line .fblock { gap:5px; padding:6px 6px; }
 #tab-detail .filter-line .filter-item label { font-size:12px; }
 #tab-detail .filter-line .filter-item select, #tab-detail .filter-line .msel-btn { min-width:66px; padding:4px 5px; font-size:11.5px; }
-#tab-detail .filter-line .zc-date-filter input[type=date] { width:92px; padding:1px 2px; font-size:11.5px; }
 #tab-detail .fdivider { margin:0 6px; }
+/* 20261130z) 日期多选下拉：面板窄一点即可（选项为 YYYY-MM-DD） */
+#mselpanel_date { min-width:150px; }
 #tab-detail .fops .bulk-box textarea { width:84px; }
 #tab-detail .fops .bulk-box .btn { padding:4px 6px; font-size:11.5px; }
 /* 竖线加重、加粗、贯通上下，块间有明显区隔 */
@@ -1011,12 +1009,11 @@ body:not(.admin-mode) #knowledgeLibraryWrap td:last-child { display: none !impor
           <div class="filter-item"><label>是否考核：</label><select id="detailFilterAssessed" onchange="renderDetailTable()"><option value="">全部</option><option value="是">是</option><option value="否">否</option></select></div>
           <div class="filter-item" style="display:none;"><label>维度：</label><select id="detailFilterDim" onchange="renderDetailTable()"><option value="">全部</option></select></div>
           <div class="filter-item"><label>申诉状态：</label><select id="detailFilterAppeal" onchange="renderDetailTable()"><option value="">全部</option><option value="无申诉">无申诉</option><option value="待审核">待审核</option><option value="部分通过">部分通过</option><option value="申诉通过">申诉通过</option><option value="申诉被拒">申诉被拒</option></select></div>
-          <div class="filter-item zc-date-filter"><label>日期：</label><input type="date" id="detailDateFrom" onchange="renderDetailTable()" title="选开始日期后直接筛选"><span style="color:var(--gray-400);">~</span><input type="date" id="detailDateTo" onchange="renderDetailTable()" title="选结束日期后直接筛选"></div>
+          <div class="filter-item"><label>日期：</label><select id="detailFilterDate" style="display:none;"><option value="">全部日期</option></select><span class="msel" id="msel_date"></span></div>
           <div class="filter-item"><label>机器人回邮：</label><select id="detailFilterRobot" onchange="renderDetailTable()"><option value="">全部</option><option value="yes">含 robot 回邮</option><option value="no">不含 robot 回邮</option></select></div>
-        </div>
-        </div>
-        <div class="fblock fops">
+          <!-- 20261130z) 批量粘贴挪回筛选块内，紧跟机器人回邮（浮层仍挂 body 顶层，不受 overflow 裁切） -->
           <button type="button" class="btn btn-outline btn-sm zc-bulk-toggle" id="zcBulkToggle" onclick="zcToggleBulkPanel(event)" title="批量粘贴单号 / 账号筛选">批量粘贴</button>
+        </div>
         </div>
       <!-- 申诉状态三色角标（筛选栏独立项：清空 与 导出CSV 之间；无范围标签、三项居中） -->
       <div class="appeal-badge-bar" id="appealBadgeBar" style="display:none;"><div class="ab-chip ab-pending" id="abPending" onclick="qcOpenAppealInbox('pending')" title="待审核：待处理的申诉"><span class="ab-dot"></span><span>待审核</span><span class="ab-num" id="abNumPending">0</span></div><div class="ab-chip ab-passed" id="abPassed" onclick="qcOpenAppealInbox('passed')" title="申诉通过：点击查看结果，看过数字即清除"><span class="ab-dot"></span><span>申诉通过</span><span class="ab-num" id="abNumPassed">0</span></div><div class="ab-chip ab-rejected" id="abRejected" onclick="qcOpenAppealInbox('rejected')" title="申诉被拒：点击查看结果，看过数字即清除"><span class="ab-dot"></span><span>申诉被拒</span><span class="ab-num" id="abNumRejected">0</span></div></div>
@@ -1721,7 +1718,7 @@ table.qc-basic-info-table td { padding:2px 10px !important; line-height:1.2 !imp
 .qc-export-opt:hover { background:var(--gray-50); }
 .qc-export-opt input { margin-top:3px; }
 </style>
-<script src="app20261130y.js?v=20261130y"></script>
+<script src="app20261130z.js?v=20261130z"></script>
 <script>
 /* ===== 20261127 UI 增量覆盖（小文件，避免大文件网页提交失败） =====
  * 在主 app20261117h.js 之后加载，覆盖本轮改动的函数。
@@ -4452,81 +4449,9 @@ if (typeof window._qcAiBulkCheckpoint === 'function') {
   }
 })();
 
-/* 20261130t) 质检明细日期：默认「自动」——由数据自己带出区间，不用手填。
-   自动模式口径（只写注释，界面不显示）：
-     1) 不过滤日期，只在渲染时把「其余筛选条件命中的记录」的 date/dateEnd 取最小、最大；
-     2) 渲染结束回填到两个 date 框，于是框里显示的就是下面列表的真实日期范围；
-     3) 用户一旦手改任一日期 → 切手动模式，按 r.date（区间起）~ r.dateEnd（区间止）与所选区间相交过滤；
-     4) 点「清空/重置」→ 回到自动模式，重新带出区间。
-   捕获阶段监听 change，保证先切模式再触发页面上的 renderDetailTable。 */
-(function () {
-  var _origBulk = window.bulkMatches;
-  if (typeof _origBulk !== 'function') return;
-  var AUTO = true, COLLECT = null;
-
-  function isDay(s) { return /^\d{4}-\d{2}-\d{2}$/.test(s); }
-  function put(ds) {
-    if (!COLLECT || !isDay(ds)) return;
-    if (!COLLECT.mn || ds < COLLECT.mn) COLLECT.mn = ds;
-    if (!COLLECT.mx || ds > COLLECT.mx) COLLECT.mx = ds;
-  }
-
-  window.bulkMatches = function (r) {
-    if (!_origBulk.apply(this, arguments)) return false;
-    if (AUTO) {                       // 自动模式：只收集日期，不做日期过滤
-      var ds0 = String((r && r.date) || '').slice(0, 10);
-      var de0 = String((r && r.dateEnd) || '').slice(0, 10) || ds0;
-      put(ds0); put(de0);
-      return true;
-    }
-    var from = '', to = '';
-    try { from = document.getElementById('detailDateFrom').value; } catch (e) {}
-    try { to = document.getElementById('detailDateTo').value; } catch (e) {}
-    if (!from && !to) return true;
-    var ds = String((r && r.date) || '').slice(0, 10);
-    var de = String((r && r.dateEnd) || ds).slice(0, 10) || ds;
-    if (!ds) return false;
-    if (from && de < from) return false;   // 整段区间早于起始日
-    if (to && ds > to) return false;       // 整段区间晚于结束日
-    return true;
-  };
-
-  /* 手改日期 → 手动模式（捕获阶段先于元素上的 onchange 执行） */
-  try {
-    document.addEventListener('change', function (ev) {
-      var id = ev && ev.target && ev.target.id;
-      if (id === 'detailDateFrom' || id === 'detailDateTo') { AUTO = false; COLLECT = null; }
-    }, true);
-  } catch (e) {}
-
-  var _origRender = window.renderDetailTable;
-  if (typeof _origRender === 'function') {
-    window.renderDetailTable = function () {
-      if (!AUTO) return _origRender.apply(this, arguments);
-      var box = { mn: '', mx: '' };
-      COLLECT = box;
-      var out;
-      try { out = _origRender.apply(this, arguments); } finally { COLLECT = null; }
-      try {
-        var f = document.getElementById('detailDateFrom');
-        var t = document.getElementById('detailDateTo');
-        if (f) f.value = box.mn || '';
-        if (t) t.value = box.mx || box.mn || '';
-      } catch (e) {}
-      return out;
-    };
-  }
-
-  var _origReset = window.resetAllDetailFilters;
-  if (typeof _origReset === 'function') {
-    window.resetAllDetailFilters = function () {
-      AUTO = true; COLLECT = null;
-      try { document.getElementById('detailDateFrom').value = ''; } catch (e) {}
-      try { document.getElementById('detailDateTo').value = ''; } catch (e) {}
-      return _origReset.apply(this, arguments);
-    };
-  }
-})();
+/* 20261130z) 日期筛选改为多选下拉（与账号/客服/等级同款）：
+   旧的「自动带出区间 + 两个 date 输入框」IIFE 已移除，日期筛选逻辑全部并入 app20261130z.js
+   的 multiSelState.date / populateFilters / renderDetailTable，避免两套逻辑互相覆盖。 */
 
 /* 20261130u) 批量粘贴改为按钮 + 浮层面板（筛选栏一行放不下时，批量框会被挤出屏幕）。
    口径：面板挂 body 顶层、position:fixed，按按钮 getBoundingClientRect 实时定位，
