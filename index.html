@@ -457,7 +457,10 @@ table.ql-table tr:hover td { background: var(--gray-50); }
    口径只写注释：不换行、不新增按钮；实在放不下时整条筛选栏横向滚动，不折成第二行。
    20261130t) 日期框改为自动带出区间后要能显示完整日期（84px 会裁掉末位），故加宽到 92px、
    字号降到 11.5px；同时把块间距/内边距/下拉字号各收一点，把宽度还回来，1366 宽仍能一行放下。 */
-#tab-detail .filter-bar { overflow-x:auto; overflow-y:hidden; scrollbar-width:thin; }
+/* 20261130u) 只让「筛选块」自己横向滚动，批量粘贴按钮与申诉角标固定在行尾常驻可见：
+   之前整条 bar 滚动，窄屏下筛选块的内容会溢出到角标底下互相压字。 */
+#tab-detail .filter-bar { overflow:visible; }
+#tab-detail .filter-line { overflow-x:auto; overflow-y:hidden; scrollbar-width:thin; }
 #tab-detail .filter-line .fblock { gap:5px; padding:6px 6px; }
 #tab-detail .filter-line .filter-item label { font-size:12px; }
 #tab-detail .filter-line .filter-item select, #tab-detail .filter-line .msel-btn { min-width:66px; padding:4px 5px; font-size:11.5px; }
@@ -473,6 +476,16 @@ table.ql-table tr:hover td { background: var(--gray-50); }
 #tab-detail .export-row { align-self:center; gap:6px; flex:0 0 auto; margin-left:8px; }
 #tab-detail .fops .bulk-box textarea { width:70px; }
 #tab-detail .fops .bulk-box label { white-space:nowrap; }
+/* 20261130u) 批量粘贴收成按钮 + 浮层面板（一行放不下时的唯一可靠解法；面板 fixed 定位不被滚动条裁切） */
+.zc-bulk-toggle { white-space:nowrap; }
+.zc-bulk-toggle.active { border-color:var(--primary); color:var(--primary); background:var(--primary-light); }
+.zc-bulk-panel { display:none; position:fixed; z-index:1600; width:330px; padding:12px; background:#fff; border:1px solid var(--gray-200); border-radius:10px; box-shadow:0 14px 32px rgba(15,23,42,.16); }
+.zc-bulk-panel.show { display:block; }
+.zc-bulk-panel .zc-bulk-head { font-size:11.5px; color:var(--gray-500); line-height:1.5; margin-bottom:8px; }
+.zc-bulk-panel textarea { width:100%; height:82px; padding:7px 9px; border:1px solid var(--gray-300); border-radius:6px; font-size:12.5px; line-height:1.5; resize:vertical; box-sizing:border-box; }
+.zc-bulk-panel textarea:focus { outline:none; border-color:var(--primary); box-shadow:0 0 0 3px var(--primary-light); }
+.zc-bulk-panel .zc-bulk-ops { display:flex; align-items:center; gap:6px; margin-top:9px; flex-wrap:wrap; }
+.zc-bulk-panel .bulk-hint { font-size:11.5px; color:var(--gray-500); }
 
 </style>
 <style id="twocol-layout-css">
@@ -996,13 +1009,12 @@ body:not(.admin-mode) #knowledgeLibraryWrap td:last-child { display: none !impor
           <div class="filter-item"><label>是否考核：</label><select id="detailFilterAssessed" onchange="renderDetailTable()"><option value="">全部</option><option value="是">是</option><option value="否">否</option></select></div>
           <div class="filter-item" style="display:none;"><label>维度：</label><select id="detailFilterDim" onchange="renderDetailTable()"><option value="">全部</option></select></div>
           <div class="filter-item"><label>申诉状态：</label><select id="detailFilterAppeal" onchange="renderDetailTable()"><option value="">全部</option><option value="无申诉">无申诉</option><option value="待审核">待审核</option><option value="部分通过">部分通过</option><option value="申诉通过">申诉通过</option><option value="申诉被拒">申诉被拒</option></select></div>
-          <div class="filter-item"><label>机器人回邮：</label><select id="detailFilterRobot" onchange="renderDetailTable()"><option value="">全部</option><option value="yes">含 robot 回邮</option><option value="no">不含 robot 回邮</option></select></div>
           <div class="filter-item zc-date-filter"><label>日期：</label><input type="date" id="detailDateFrom" onchange="renderDetailTable()" title="选开始日期后直接筛选"><span style="color:var(--gray-400);">~</span><input type="date" id="detailDateTo" onchange="renderDetailTable()" title="选结束日期后直接筛选"></div>
+          <div class="filter-item"><label>机器人回邮：</label><select id="detailFilterRobot" onchange="renderDetailTable()"><option value="">全部</option><option value="yes">含 robot 回邮</option><option value="no">不含 robot 回邮</option></select></div>
         </div>
-        <span class="fdivider"></span>
+        </div>
         <div class="fblock fops">
-          <div class="bulk-box"><label>批量粘贴：</label><textarea id="detailBulk" placeholder="每行一个单号/账号，或用逗号分隔" oninput="applyBulkFilter()"></textarea><button class="btn btn-outline btn-sm" onclick="applyBulkFilter()">筛选</button><button class="btn btn-outline btn-sm" onclick="clearBulkFilter()">清空</button><button class="btn btn-outline btn-sm" onclick="resetAllDetailFilters()" title="清空质检明细页全部筛选条件，表格恢复未筛选原始全部数据">重置</button><span class="bulk-hint" id="bulkHint"></span></div>
-        </div>
+          <button type="button" class="btn btn-outline btn-sm zc-bulk-toggle" id="zcBulkToggle" onclick="zcToggleBulkPanel(event)" title="批量粘贴单号 / 账号筛选">批量粘贴</button>
         </div>
       <!-- 申诉状态三色角标（筛选栏独立项：清空 与 导出CSV 之间；无范围标签、三项居中） -->
       <div class="appeal-badge-bar" id="appealBadgeBar" style="display:none;"><div class="ab-chip ab-pending" id="abPending" onclick="qcOpenAppealInbox('pending')" title="待审核：待处理的申诉"><span class="ab-dot"></span><span>待审核</span><span class="ab-num" id="abNumPending">0</span></div><div class="ab-chip ab-passed" id="abPassed" onclick="qcOpenAppealInbox('passed')" title="申诉通过：点击查看结果，看过数字即清除"><span class="ab-dot"></span><span>申诉通过</span><span class="ab-num" id="abNumPassed">0</span></div><div class="ab-chip ab-rejected" id="abRejected" onclick="qcOpenAppealInbox('rejected')" title="申诉被拒：点击查看结果，看过数字即清除"><span class="ab-dot"></span><span>申诉被拒</span><span class="ab-num" id="abNumRejected">0</span></div></div>
@@ -4310,6 +4322,18 @@ if (typeof window._qcAiBulkCheckpoint === 'function') {
 })();
 </script>
 
+<!-- 20261130u) 批量粘贴浮层：挂在 body 顶层，避免被筛选栏 overflow 裁切；位置按按钮实时计算 -->
+<div class="zc-bulk-panel" id="zcBulkPanel">
+  <div class="zc-bulk-head">每行一个单号 / 账号，或用逗号分隔；输入即筛选</div>
+  <textarea id="detailBulk" placeholder="每行一个单号/账号，或用逗号分隔" oninput="applyBulkFilter()"></textarea>
+  <div class="zc-bulk-ops">
+    <button class="btn btn-outline btn-sm" onclick="applyBulkFilter(); zcCloseBulkPanel();">筛选</button>
+    <button class="btn btn-outline btn-sm" onclick="clearBulkFilter()">清空</button>
+    <button class="btn btn-outline btn-sm" onclick="resetAllDetailFilters()" title="清空质检明细页全部筛选条件，表格恢复未筛选原始全部数据">重置</button>
+    <span class="bulk-hint" id="bulkHint"></span>
+  </div>
+</div>
+
 <script>
 /* 20261130m) 影刀（RPA）元素抓取支持：给全部按钮/可点击控件补稳定 id + data-qc-label，
    影刀即可按 id 或文本抓取。只补没有 id 的元素；已有 id（zcApplyBtn 等）保留不动，避免打断既有选择器。
@@ -4500,6 +4524,93 @@ if (typeof window._qcAiBulkCheckpoint === 'function') {
       return _origReset.apply(this, arguments);
     };
   }
+})();
+
+/* 20261130u) 批量粘贴改为按钮 + 浮层面板（筛选栏一行放不下时，批量框会被挤出屏幕）。
+   口径：面板挂 body 顶层、position:fixed，按按钮 getBoundingClientRect 实时定位，
+        右侧越界往左推、下方空间不够就翻到按钮上方；点外部/ESC/滚动/改窗口大小自动收起。
+        按钮上显示已生效的条数（批量粘贴 (3)），避免面板收起后不知道还挂着筛选。 */
+(function () {
+  function el(id) { return document.getElementById(id); }
+  function closePanel() { var p = el('zcBulkPanel'); if (p) p.classList.remove('show'); }
+  window.zcCloseBulkPanel = closePanel;
+
+  window.zcSyncBulkBadge = function () {
+    var b = el('zcBulkToggle'), ta = el('detailBulk');
+    if (!b) return;
+    var n = 0;
+    if (ta) {
+      n = String(ta.value || '').split(/[\n\r,，;；\t ]+/).filter(function (x) { return !!x; }).length;
+    }
+    b.textContent = n ? ('批量粘贴 (' + n + ')') : '批量粘贴';
+    if (n) b.classList.add('active'); else b.classList.remove('active');
+  };
+
+  window.zcToggleBulkPanel = function (ev) {
+    if (ev) { if (ev.stopPropagation) ev.stopPropagation(); if (ev.preventDefault) ev.preventDefault(); }
+    var p = el('zcBulkPanel'), b = el('zcBulkToggle');
+    if (!p || !b) return;
+    if (p.classList.contains('show')) { closePanel(); return; }
+    p.classList.add('show');
+    var w = p.offsetWidth || 330, h = p.offsetHeight || 210;
+    var r = b.getBoundingClientRect();
+    var left = r.right - w;
+    if (left + w > window.innerWidth - 8) left = window.innerWidth - w - 8;
+    if (left < 8) left = 8;
+    var top = r.bottom + 6;
+    if (top + h > window.innerHeight - 8) top = Math.max(8, r.top - h - 6);
+    p.style.left = Math.round(left) + 'px';
+    p.style.top = Math.round(top) + 'px';
+    var ta = el('detailBulk');
+    if (ta) { try { ta.focus(); } catch (e) {} }
+  };
+
+  /* 筛选后收起面板，让用户直接看到结果；清空/重置不收起（可能还要继续调） */
+  var _applyBulk = window.applyBulkFilter;
+  if (typeof _applyBulk === 'function') {
+    window.applyBulkFilter = function () {
+      var ret = _applyBulk.apply(this, arguments);
+      try { zcSyncBulkBadge(); } catch (e) {}
+      return ret;
+    };
+  }
+  var _clearBulk = window.clearBulkFilter;
+  if (typeof _clearBulk === 'function') {
+    window.clearBulkFilter = function () {
+      var ret = _clearBulk.apply(this, arguments);
+      try { zcSyncBulkBadge(); } catch (e) {}
+      return ret;
+    };
+  }
+  var _resetAll = window.resetAllDetailFilters;
+  if (typeof _resetAll === 'function') {
+    window.resetAllDetailFilters = function () {
+      var ret = _resetAll.apply(this, arguments);
+      try { zcSyncBulkBadge(); } catch (e) {}
+      return ret;
+    };
+  }
+
+  try {
+    document.addEventListener('click', function (ev) {
+      var p = el('zcBulkPanel'), b = el('zcBulkToggle');
+      if (!p || !p.classList.contains('show')) return;
+      var t = ev && ev.target;
+      if (p.contains(t) || (b && b.contains(t))) return;
+      closePanel();
+    }, true);
+    document.addEventListener('keydown', function (ev) {
+      if (ev && (ev.key === 'Escape' || ev.key === 'Esc')) closePanel();
+    });
+    window.addEventListener('resize', closePanel);
+    window.addEventListener('scroll', function (ev) {
+      var p = el('zcBulkPanel');
+      if (p && ev && ev.target && p.contains(ev.target)) return;  // 面板内滚动（textarea）不收起
+      closePanel();
+    }, true);
+  } catch (e) {}
+
+  try { zcSyncBulkBadge(); } catch (e) {}
 })();
 
 /* 20261130p) 快照优先 + 短时免拉取（出口流量防护；口径只写注释，界面不显示说明）：
