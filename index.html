@@ -1748,7 +1748,7 @@ table.qc-basic-info-table td { padding:2px 10px !important; line-height:1.2 !imp
 .qc-export-opt:hover { background:var(--gray-50); }
 .qc-export-opt input { margin-top:3px; }
 </style>
-<script src="app20261130al.js?v=20261130al"></script>
+<script src="app20261130al.js?v=20261130am"></script>
 <script>
 /* ===== 20261127 UI 增量覆盖（小文件，避免大文件网页提交失败） =====
  * 在主 app20261117h.js 之后加载，覆盖本轮改动的函数。
@@ -2250,22 +2250,30 @@ renderDetailOverview = function(filtered) {
 var __zcOrigShowDetail = showDetail;
 showDetail = function(index) {
   window.__zcCurrentDetailIndex = index;
+  /* 20261130am) 翻页序列在打开弹窗时定格：提交改判后表格重绘/筛选变化不再打断上一条下一条。 */
+  var modal = document.getElementById('recordModal');
+  var wasOpen = !!(modal && modal.classList.contains('show'));
+  var order = window.__zcDetailOrder || [];
+  var snap = window.__zcDetailNavOrder || [];
+  if (!wasOpen || snap.indexOf(index) < 0) window.__zcDetailNavOrder = order.slice();
+  if ((window.__zcDetailNavOrder || []).indexOf(index) < 0) window.__zcDetailNavOrder = [index];
   __zcOrigShowDetail.apply(this, arguments);
   /* 20261130ad) 详情渲染后回填回邮数据里的 AZ / 中差评 */
   try { qcFbmFillDetailFlags(); } catch (e) {}
   var body = document.getElementById('recordModalBody');
   if (!body) return;
-  var order = window.__zcDetailOrder || [];
-  var pos = order.indexOf(index);
+  var navOrder = window.__zcDetailNavOrder || [index];
+  var pos = navOrder.indexOf(index);
   var nav = document.createElement('div');
   nav.className = 'zc-detail-nav';
   nav.innerHTML = '<button class="btn btn-outline btn-sm" onclick="zcDetailNav(-1)">← 上一条</button>'
-    + '<span>' + (pos >= 0 ? (pos + 1) + ' / ' + order.length : '') + '</span>'
+    + '<span>' + (pos >= 0 ? (pos + 1) + ' / ' + navOrder.length : '') + '</span>'
     + '<button class="btn btn-outline btn-sm" onclick="zcDetailNav(1)">下一条 →</button>';
   body.appendChild(nav);
 };
 function zcDetailNav(delta) {
-  var order = window.__zcDetailOrder || [];
+  var snap = window.__zcDetailNavOrder || [];
+  var order = snap.length ? snap : (window.__zcDetailOrder || []);
   var cur = window.__zcCurrentDetailIndex;
   var pos = order.indexOf(cur);
   if (pos < 0) { showToast('当前记录不在明细列表中', 'error'); return; }
@@ -2286,10 +2294,33 @@ showToast = function(msg, type) {
   var pending = /正在|请稍候|处理中|同步/.test(String(msg));
   toast._zcTimer = setTimeout(function(){ toast.classList.remove('show'); toast._zcTimer = null; }, pending ? 20000 : 6000);
 };
+/* 20261130am) 本地提交后自动刷新：只重绘本地视图，不拉云端、不排队写云端。
+   口径：申诉提交/审核、改判结论后，明细表/看板/申诉角标/多选筛选立即按最新本地数据刷新。 */
+function zcAutoRefreshLocalViews() {
+  try { if (typeof refreshAllMultiSel === 'function') refreshAllMultiSel(); } catch (e) {}
+  try { renderDetailTable(); } catch (e) {}
+  try { if (typeof qcSyncDashboard === 'function') qcSyncDashboard(); else renderDashboard(); } catch (e) { try { renderDashboard(); } catch (e2) {} }
+  try { if (typeof qcRefreshAppealBadges === 'function') qcRefreshAppealBadges(); } catch (e) {}
+}
+/* 20261130am) 云端保存串行队列：本地立即生效，写云端排队后台执行，不阻塞翻页。
+   队列只保证顺序，返回的 promise 仍由原调用方处理成功/失败提示。 */
+var __zcCloudWriteQueue = Promise.resolve();
+function zcQueueCloudWrite() {
+  var p = __zcCloudWriteQueue.then(function() { return cloudSaveState(); });
+  __zcCloudWriteQueue = p.catch(function() {});
+  return p;
+}
+
 var __zcOrigSubmitAppeal = qcDetailAppealSubmit;
 qcDetailAppealSubmit = function(index) {
-  showToast('正在提交申诉并同步云端，请稍候…', 'info');
-  return __zcOrigSubmitAppeal.apply(this, arguments);
+  showToast('申诉已提交，正在后台同步…', 'info');
+  var p = __zcOrigSubmitAppeal.apply(this, arguments);
+  /* 附件上传完成后原函数会写入申诉状态；这里在后台同步结束时再刷新一次本地视图。 */
+  if (p && p.then) {
+    p.then(function() { zcAutoRefreshLocalViews(); },
+           function() { zcAutoRefreshLocalViews(); });
+  }
+  return p;
 };
 
 /* 20261129e-2) 拒绝申诉：必须先填理由（必填），确认后才执行 */
@@ -2366,13 +2397,12 @@ qcDetailAppealDecide = function(index, action, syncKb, customReason) {
   if (action === 'approve' && syncKb && (r.appeal.status === '申诉通过' || r.appeal.status === '部分通过')) {
     try { addAppealReferenceKnowledge(r); } catch (e) {}
   }
-  renderDetailTable();
-  try { if (typeof qcSyncDashboard === 'function') qcSyncDashboard(); else renderDashboard(); } catch (e) { try { renderDashboard(); } catch (e2) {} }
+  zcAutoRefreshLocalViews();
   saveDataToUrl();
   try { qcAuditAppend(r, action); } catch (e) {}
-  showToast('正在同步审核结果到云端，请稍候…', 'info');
+  showToast('审核结果已生效，正在后台同步…', 'info');
   function _close(){ try { closeRecordModal(); } catch (e) {} }
-  return cloudSaveState().then(function() {
+  return zcQueueCloudWrite().then(function() {
     showToast(action === 'approve' ? ('已同意申诉：总分 ' + beforeTotal + ' → ' + r.totalScore + '（' + r.grade + '）') : ('已拒绝申诉：' + reason), 'success');
     _close();
     qcDetailAppealRender(index);
@@ -2629,17 +2659,18 @@ function zcAdminApplyConclusion(index) {
   r.manualEditedAt = new Date().toISOString();
   r.manualEditor = (AUTH && AUTH.name) || '管理员';
   try { zcSyncCaseToKnowledge(r); } catch (e) {}
-  try { renderDetailTable(); } catch (e) {}
-  try { if (typeof qcSyncDashboard === 'function') qcSyncDashboard(); else renderDashboard(); } catch (e) { try { renderDashboard(); } catch (e2) {} }
+  /* 20261130am) 本地立即刷新；云端保存排队后台执行，用户可立刻点上一条/下一条继续处理。 */
+  zcAutoRefreshLocalViews();
   saveDataToUrl();
-  var btn = document.getElementById('zcApplyBtn'); if (btn) btn.disabled = true;
-  showToast('正在保存并同步全站数据…', 'info');
-  return cloudSaveState().then(function(){
-    showToast('结论已保存：明细 / 看板 / 知识库已同步', 'success');
-    try { showDetail(index); } catch (e) {}
+  showToast('结论已保存，正在后台同步…', 'info');
+  var _savedIndex = index;
+  return zcQueueCloudWrite().then(function(){
+    showToast('结论已同步：明细 / 看板 / 知识库', 'success');
+    /* 用户可能已翻到别处，云端回包不再强行跳回旧记录。 */
+    if (window.__zcCurrentDetailIndex === _savedIndex) { try { showDetail(_savedIndex); } catch (e) {} }
   }).catch(function(err){
-    showToast((err && err.message) || '保存失败，请重试', 'error');
-  }).finally(function(){ var b = document.getElementById('zcApplyBtn'); if (b) b.disabled = false; });
+    showToast((err && err.message) || '云端同步失败，本地修改已保留', 'error');
+  });
 }
 function qcQualityResultHtml(r) {
   var index = (r && r._index != null) ? r._index : window.__zcCurrentDetailIndex;
@@ -2947,17 +2978,17 @@ function zcExtAiBodyHtml(index, canEdit) {
   var op = !!window.__zcExtAiOpen;
   var h = '<div id="zcExternalAiBody" class="zc-extai-body" style="display:' + (op ? 'block' : 'none') + ';">'
     + '<div class="zc-extai-bar">';
-  /* 20261130ad) 顺序固定：复制本单资料(管理员) → DeepSeek → 豆包 → 读取剪贴板(管理员) → 复制回邮数据(末尾)，全部同一行 */
+  /* 20261130am) 顺序：复制本单资料(管理员) → DeepSeek → 豆包 → 复制回邮数据 → 读取剪贴板(管理员)，全部同一行 */
   if (canEdit) {
     h += '<button type="button" class="btn btn-outline btn-sm" id="zcCopyExtAiBtn" onclick="zcCopyExternalAiPrompt(' + index + ')">📋 复制本单资料</button>';
   }
   h += '<a class="btn btn-outline btn-sm" href="https://chat.deepseek.com/" target="_blank" rel="noopener">打开 DeepSeek ↗</a>'
     + '<a class="btn btn-outline btn-sm" href="https://www.doubao.com/chat/" target="_blank" rel="noopener">打开豆包 ↗</a>';
+  h += '<button type="button" class="btn btn-outline btn-sm" id="zcCopyReplyBtn" onclick="zcCopyReplyData(' + index + ')">📋 复制回邮数据</button>';
   if (canEdit) {
     h += '<button type="button" class="btn btn-outline btn-sm" onclick="zcPasteExternalAi(' + index + ')">📥 读取剪贴板</button>';
   }
-  h += '<button type="button" class="btn btn-outline btn-sm" id="zcCopyReplyBtn" onclick="zcCopyReplyData(' + index + ')">📋 复制回邮数据</button>'
-    + '</div>'
+  h += '</div>'
     + '<div id="zcExternalAiStatus" class="zc-extai-status"></div>';
   if (canEdit) {
     h += '<textarea id="zcExternalAiText" placeholder="把 DeepSeek / 豆包的质检回复整段粘贴到这里（支持 ```json 代码块和前后说明文字）" style="width:100%;box-sizing:border-box;min-height:96px;margin-top:8px;padding:8px 10px;border:1px solid var(--gray-300);border-radius:6px;font-size:12.5px;line-height:1.6;resize:vertical;"></textarea>'
