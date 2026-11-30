@@ -1758,7 +1758,12 @@ function buildReplyDataBlockHtml(r, boxId) {
   function _regRowHtml(list, cls) {
     var h = '<div class="rc-reg-row ' + cls + '">';
     for (var _i = 0; _i < list.length; _i++) {
-      h += '<div class="rc-reg"><span class="rc-reg-l">' + list[_i][0] + '</span><span class="rc-reg-v">' + escHtml(list[_i][1] || '') + '</span></div>';
+      var _lab = list[_i][0];
+      /* 20261130ad) AZ / 中差评打标记，FBM 明细加载后异步回填是/否（口径只写注释，界面不显示） */
+      var _fb = (_lab === 'AZ' || _lab === '中差评')
+        ? ' data-fbm-flag="' + _lab + '" data-fbm-order="' + escHtml(String(r.order || '').trim()) + '"'
+        : '';
+      h += '<div class="rc-reg"' + _fb + '><span class="rc-reg-l">' + _lab + '</span><span class="rc-reg-v">' + escHtml(list[_i][1] || '') + '</span></div>';
     }
     return h + '</div>';
   }
@@ -2079,6 +2084,10 @@ async function qcDingPushDo() {
     '.zc-admin-bar{display:flex;align-items:center;gap:8px;flex-wrap:nowrap;margin-top:0;}',
     '  .zc-admin-bar .btn{white-space:nowrap;flex:0 0 auto;}',
     '  .zc-extai-body{margin-top:10px;padding-top:10px;border-top:1px dashed #fde68a;}',
+    /* 20261130ad) 外部 AI 复核按钮固定单行；状态提示另起一行，避免把按钮挤到第二行 */
+    '.zc-extai-bar{display:flex;flex-wrap:nowrap;gap:8px;align-items:center;white-space:nowrap;}',
+    '.zc-extai-bar .btn,.zc-extai-bar a{flex:0 0 auto;white-space:nowrap;}',
+    '.zc-extai-status{font-size:12px;color:var(--gray-500);margin-top:6px;line-height:1.5;}',
     '.zc-admin-edit select{padding:4px 8px;border:1px solid var(--gray-300);border-radius:4px;font-size:12px;}',
     '.zc-conc-block{margin-bottom:10px;}',
     '.zc-conc-label{display:block;font-weight:700;color:#1e293b;font-size:13px;margin-bottom:5px;}',
@@ -2169,7 +2178,12 @@ function buildReplyDataBlockHtml(r, boxId) {
   function _regRowHtml(list, cls) {
     var h = '<div class="rc-reg-row ' + cls + '">';
     for (var _i = 0; _i < list.length; _i++) {
-      h += '<div class="rc-reg"><span class="rc-reg-l">' + list[_i][0] + '</span><span class="rc-reg-v">' + escHtml(list[_i][1] || '') + '</span></div>';
+      var _lab = list[_i][0];
+      /* 20261130ad) AZ / 中差评打标记，FBM 明细加载后异步回填是/否（口径只写注释，界面不显示） */
+      var _fb = (_lab === 'AZ' || _lab === '中差评')
+        ? ' data-fbm-flag="' + _lab + '" data-fbm-order="' + escHtml(String(r.order || '').trim()) + '"'
+        : '';
+      h += '<div class="rc-reg"' + _fb + '><span class="rc-reg-l">' + _lab + '</span><span class="rc-reg-v">' + escHtml(list[_i][1] || '') + '</span></div>';
     }
     return h + '</div>';
   }
@@ -2211,6 +2225,8 @@ var __zcOrigShowDetail = showDetail;
 showDetail = function(index) {
   window.__zcCurrentDetailIndex = index;
   __zcOrigShowDetail.apply(this, arguments);
+  /* 20261130ad) 详情渲染后回填回邮数据里的 AZ / 中差评 */
+  try { qcFbmFillDetailFlags(); } catch (e) {}
   var body = document.getElementById('recordModalBody');
   if (!body) return;
   var order = window.__zcDetailOrder || [];
@@ -2904,16 +2920,19 @@ function zcExtAiBodyHtml(index, canEdit) {
   var r = results[index];
   var op = !!window.__zcExtAiOpen;
   var h = '<div id="zcExternalAiBody" class="zc-extai-body" style="display:' + (op ? 'block' : 'none') + ';">'
-    + '<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">'
-    + '<button type="button" class="btn btn-outline btn-sm" id="zcCopyReplyBtn" onclick="zcCopyReplyData(' + index + ')">📋 复制回邮数据</button>'
-    + '<a class="btn btn-outline btn-sm" href="https://chat.deepseek.com/" target="_blank" rel="noopener">打开 DeepSeek ↗</a>'
-    + '<a class="btn btn-outline btn-sm" href="https://www.doubao.com/chat/" target="_blank" rel="noopener">打开豆包 ↗</a>'
-    + '<span id="zcExternalAiStatus" style="font-size:12px;color:var(--gray-500);"></span>';
+    + '<div class="zc-extai-bar">';
+  /* 20261130ad) 顺序固定：复制本单资料(管理员) → DeepSeek → 豆包 → 读取剪贴板(管理员) → 复制回邮数据(末尾)，全部同一行 */
   if (canEdit) {
-    h += '<button type="button" class="btn btn-outline btn-sm" id="zcCopyExtAiBtn" onclick="zcCopyExternalAiPrompt(' + index + ')">📋 复制本单资料</button>'
-      + '<button type="button" class="btn btn-outline btn-sm" onclick="zcPasteExternalAi(' + index + ')">📥 读取剪贴板</button>';
+    h += '<button type="button" class="btn btn-outline btn-sm" id="zcCopyExtAiBtn" onclick="zcCopyExternalAiPrompt(' + index + ')">📋 复制本单资料</button>';
   }
-  h += '</div>';
+  h += '<a class="btn btn-outline btn-sm" href="https://chat.deepseek.com/" target="_blank" rel="noopener">打开 DeepSeek ↗</a>'
+    + '<a class="btn btn-outline btn-sm" href="https://www.doubao.com/chat/" target="_blank" rel="noopener">打开豆包 ↗</a>';
+  if (canEdit) {
+    h += '<button type="button" class="btn btn-outline btn-sm" onclick="zcPasteExternalAi(' + index + ')">📥 读取剪贴板</button>';
+  }
+  h += '<button type="button" class="btn btn-outline btn-sm" id="zcCopyReplyBtn" onclick="zcCopyReplyData(' + index + ')">📋 复制回邮数据</button>'
+    + '</div>'
+    + '<div id="zcExternalAiStatus" class="zc-extai-status"></div>';
   if (canEdit) {
     h += '<textarea id="zcExternalAiText" placeholder="把 DeepSeek / 豆包的质检回复整段粘贴到这里（支持 ```json 代码块和前后说明文字）" style="width:100%;box-sizing:border-box;min-height:96px;margin-top:8px;padding:8px 10px;border:1px solid var(--gray-300);border-radius:6px;font-size:12.5px;line-height:1.6;resize:vertical;"></textarea>'
       + '<div style="margin-top:8px;"><button type="button" class="btn btn-outline btn-sm" onclick="zcApplyExternalAi(' + index + ')">✅ 应用 AI 结果</button>'
@@ -2973,6 +2992,26 @@ function qcFbmLoad() {
     .then(function (res) { QC_FBM_CACHE = res; QC_FBM_PENDING = null; return res; });
   return QC_FBM_PENDING;
 }
+/* 20261130ad) 回邮数据面板的 AZ / 中差评：用与「复制回邮数据」相同的 FBM 匹配结果回填。
+   只在 FBM 明细确实匹配到该平台单号时写「是/否」；未匹配保留「—」（不臆造结论）。
+   口径：负面反馈列有 X → 中差评=是；AZ索赔或信用卡拒付索赔列有 X → AZ=是。 */
+function qcFbmFillDetailFlags() {
+  var nodes = document.querySelectorAll('[data-fbm-flag][data-fbm-order]');
+  if (!nodes || !nodes.length) return;
+  qcFbmLoad().then(function (res) {
+    for (var i = 0; i < nodes.length; i++) {
+      var n = nodes[i];
+      var o = String(n.getAttribute('data-fbm-order') || '').trim();
+      var f = o ? res.map[o] : null;
+      if (!f) continue;
+      var val = n.getAttribute('data-fbm-flag') === 'AZ'
+        ? ((qcFbmHasX(f.az) || qcFbmHasX(f.cb)) ? '是' : '否')
+        : (qcFbmHasX(f.neg) ? '是' : '否');
+      var v = n.querySelector('.rc-reg-v');
+      if (v) v.textContent = val;
+    }
+  });
+}
 function zcReplyPromptText(index, fbmMap) {
   var r = results[index];
   if (!r) return '';
@@ -2980,12 +3019,17 @@ function zcReplyPromptText(index, fbmMap) {
   var neg = f ? (qcFbmHasX(f.neg) ? '是' : '否') : '否';
   var az = f ? ((qcFbmHasX(f.az) || qcFbmHasX(f.cb)) ? '是' : '否') : '否';
   var parts = [];
-  parts.push('【任务】你是资深亚马逊客服主管。请根据下面的原始往来，写一条正确且优秀的客服回邮草稿：专业共情、明确已采取的具体动作与时间点、形成闭环，不承诺无法兑现的内容，不使用平台禁忌语，语言与买家来信保持一致。只输出回邮正文，不要解释和标题。');
+  parts.push('【任务】你是资深亚马逊客服主管。请根据下面的原始往来，写一条正确且优秀的客服回邮草稿：专业共情、明确已采取的具体动作与时间点、形成闭环，不承诺无法兑现的内容，不使用平台禁忌语，语言与买家来信保持一致。');
+  /* 20261130ad) 用户反馈：AI 只给一封外语邮件，看不出是针对哪一封来信、什么情况。
+     要求先用中文交代场景再输出回邮；输出格式写进提示词，界面不显示口径。 */
+  parts.push('【输出格式（必须严格遵守）】\n① 开头先用中文写一段「本单情况」，2~4 行内说明：这是针对买家哪一封来信、哪一种情况（退货后未收到退款 / 退款到账时间 / AZ索赔 / 中差评 / 补件补发 / 查件物流 / 其他）的回复；列出平台单号、退款或补发状态、AZ、中差评、客户情绪；并引用买家来信里的一句关键原文（保留原文语种）便于定位是哪一封。\n② 空一行后，再输出完整回邮正文，语种与买家来信保持一致。\n③ 中文说明只写这一次，回邮正文里不要再写中文；不要输出解释、标题或代码块。');
   parts.push('【本单信息】\n平台单号：' + (r.order || '-')
     + '\n账号：' + (r.account || '-')
     + '\n客服：' + (r.agent || '-')
     + '\n日期：' + (r.date || '-')
     + '\n业务类型：' + (r.bizType || '邮件')
+    + '\n退货：' + (function () { try { return rcReturnInfo(r) || '无'; } catch (e) { return '无'; } })()
+    + '\n客户情绪：' + (function () { try { return rcCustEmotion(r) || '无'; } catch (e) { return '无'; } })()
     + '\n中差评：' + neg + '\nAZ：' + az);
   if (r.customer) parts.push('【顾客来信原文】\n' + r.customer);
   if (r.reply) parts.push('【现有回邮往来原文】\n' + r.reply);
