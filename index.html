@@ -450,8 +450,8 @@ table.ql-table tr:hover td { background: var(--gray-50); }
 #tab-detail .filter-line .filter-item { display:flex; align-items:center; gap:4px; }
 #tab-detail .filter-line .filter-item label { margin-right:0; letter-spacing:0; }
 #tab-detail .filter-line .filter-item select, #tab-detail .filter-line .msel-btn { min-width:78px; }
-/* 20261130w) 日期改为「从数据日期字段取值的下拉框」：两个 select + 波浪号，不换行 */
-#tab-detail .filter-line .zc-date-filter select { min-width:82px; max-width:108px; padding:3px 2px; font-size:11.5px; }
+/* 20261130n) 日期搜索：紧凑单行，两个 date 输入 + 波浪号，不换行 */
+#tab-detail .filter-line .zc-date-filter input[type=date] { width:104px; height:30px; padding:2px 4px; font-size:12px; min-width:0; }
 #tab-detail .filter-line .zc-date-filter { gap:3px; }
 /* 20261130q) 日期选完即筛选（onchange 已接）；再压缩一档，确保同一行里「批量粘贴」不被挤出屏幕。
    口径只写注释：不换行、不新增按钮；实在放不下时整条筛选栏横向滚动，不折成第二行。
@@ -463,20 +463,15 @@ table.ql-table tr:hover td { background: var(--gray-50); }
 #tab-detail .filter-line { overflow-x:auto; overflow-y:hidden; scrollbar-width:thin; }
 /* 20261130v) 下拉面板被 .filter-line 的 overflow-y:hidden 裁切：展开时临时放开，收起恢复 */
 #tab-detail .filter-line.msel-open { overflow: visible !important; }
-/* 20261130w) 日期 + 机器人回邮 + 批量粘贴做尾组吸附在滚动区右端，始终挨在一起且不被申诉角标盖住 */
-#tab-detail .filter-line .zc-tail { position:sticky; right:0; z-index:3; flex:0 0 auto; background:var(--gray-50); box-shadow:-8px 0 10px -8px rgba(15,23,42,.28); }
-/* 窄屏也保持筛选栏单行：内容在左侧区域内横向滚动，不折成两行 */
-@media (max-width:1100px) {
-  #tab-detail .filter-line, #tab-detail .filter-line .fblock { flex-wrap:nowrap; }
-}
-#tab-detail .filter-line .fblock { gap:4px; padding:6px 4px; }
-#tab-detail .filter-line .filter-item label { font-size:11.5px; }
-#tab-detail .filter-line .filter-item select, #tab-detail .filter-line .msel-btn { min-width:58px; padding:4px 3px; font-size:11.5px; }
+#tab-detail .filter-line .fblock { gap:5px; padding:6px 6px; }
+#tab-detail .filter-line .filter-item label { font-size:12px; }
+#tab-detail .filter-line .filter-item select, #tab-detail .filter-line .msel-btn { min-width:66px; padding:4px 5px; font-size:11.5px; }
+#tab-detail .filter-line .zc-date-filter input[type=date] { width:92px; padding:1px 2px; font-size:11.5px; }
 #tab-detail .fdivider { margin:0 6px; }
 #tab-detail .fops .bulk-box textarea { width:84px; }
 #tab-detail .fops .bulk-box .btn { padding:4px 6px; font-size:11.5px; }
 /* 竖线加重、加粗、贯通上下，块间有明显区隔 */
-#tab-detail .fdivider { width:3px; align-self:stretch; min-height:34px; margin:0 5px; background:var(--gray-300); border-radius:2px; }
+#tab-detail .fdivider { width:3px; align-self:stretch; min-height:34px; margin:0 9px; background:var(--gray-300); border-radius:2px; }
 /* 第三块：批量粘贴在块内；导出按钮移出块外、无底色、垂直居中对齐 */
 #tab-detail .fops { flex-direction:row; align-items:center; gap:6px; margin-left:0; flex:0 0 auto; }
 #tab-detail .fops .bulk-box { gap:4px; }
@@ -1016,12 +1011,12 @@ body:not(.admin-mode) #knowledgeLibraryWrap td:last-child { display: none !impor
           <div class="filter-item"><label>是否考核：</label><select id="detailFilterAssessed" onchange="renderDetailTable()"><option value="">全部</option><option value="是">是</option><option value="否">否</option></select></div>
           <div class="filter-item" style="display:none;"><label>维度：</label><select id="detailFilterDim" onchange="renderDetailTable()"><option value="">全部</option></select></div>
           <div class="filter-item"><label>申诉状态：</label><select id="detailFilterAppeal" onchange="renderDetailTable()"><option value="">全部</option><option value="无申诉">无申诉</option><option value="待审核">待审核</option><option value="部分通过">部分通过</option><option value="申诉通过">申诉通过</option><option value="申诉被拒">申诉被拒</option></select></div>
-          <div class="fblock zc-tail">
-            <div class="filter-item zc-date-filter"><label>日期：</label><select id="detailDateFrom" onchange="renderDetailTable()" title="从数据里的日期字段选择开始日期"><option value="">最早</option></select><span style="color:var(--gray-400);">~</span><select id="detailDateTo" onchange="renderDetailTable()" title="从数据里的日期字段选择结束日期"><option value="">最新</option></select></div>
-            <div class="filter-item"><label>机器人回邮：</label><select id="detailFilterRobot" onchange="renderDetailTable()"><option value="">全部</option><option value="yes">含 robot 回邮</option><option value="no">不含 robot 回邮</option></select></div>
-            <div class="filter-item fops"><button type="button" class="btn btn-outline btn-sm zc-bulk-toggle" id="zcBulkToggle" onclick="zcToggleBulkPanel(event)" title="批量粘贴单号 / 账号筛选">批量粘贴</button></div>
-          </div>
+          <div class="filter-item zc-date-filter"><label>日期：</label><input type="date" id="detailDateFrom" onchange="renderDetailTable()" title="选开始日期后直接筛选"><span style="color:var(--gray-400);">~</span><input type="date" id="detailDateTo" onchange="renderDetailTable()" title="选结束日期后直接筛选"></div>
+          <div class="filter-item"><label>机器人回邮：</label><select id="detailFilterRobot" onchange="renderDetailTable()"><option value="">全部</option><option value="yes">含 robot 回邮</option><option value="no">不含 robot 回邮</option></select></div>
         </div>
+        </div>
+        <div class="fblock fops">
+          <button type="button" class="btn btn-outline btn-sm zc-bulk-toggle" id="zcBulkToggle" onclick="zcToggleBulkPanel(event)" title="批量粘贴单号 / 账号筛选">批量粘贴</button>
         </div>
       <!-- 申诉状态三色角标（筛选栏独立项：清空 与 导出CSV 之间；无范围标签、三项居中） -->
       <div class="appeal-badge-bar" id="appealBadgeBar" style="display:none;"><div class="ab-chip ab-pending" id="abPending" onclick="qcOpenAppealInbox('pending')" title="待审核：待处理的申诉"><span class="ab-dot"></span><span>待审核</span><span class="ab-num" id="abNumPending">0</span></div><div class="ab-chip ab-passed" id="abPassed" onclick="qcOpenAppealInbox('passed')" title="申诉通过：点击查看结果，看过数字即清除"><span class="ab-dot"></span><span>申诉通过</span><span class="ab-num" id="abNumPassed">0</span></div><div class="ab-chip ab-rejected" id="abRejected" onclick="qcOpenAppealInbox('rejected')" title="申诉被拒：点击查看结果，看过数字即清除"><span class="ab-dot"></span><span>申诉被拒</span><span class="ab-num" id="abNumRejected">0</span></div></div>
@@ -1726,7 +1721,7 @@ table.qc-basic-info-table td { padding:2px 10px !important; line-height:1.2 !imp
 .qc-export-opt:hover { background:var(--gray-50); }
 .qc-export-opt input { margin-top:3px; }
 </style>
-<script src="app20261130v.js?v=20261130v"></script>
+<script src="app20261130x.js?v=20261130x"></script>
 <script>
 /* ===== 20261127 UI 增量覆盖（小文件，避免大文件网页提交失败） =====
  * 在主 app20261117h.js 之后加载，覆盖本轮改动的函数。
@@ -4457,12 +4452,12 @@ if (typeof window._qcAiBulkCheckpoint === 'function') {
   }
 })();
 
-/* 20261130w) 质检明细日期：改为「从数据日期字段取值的下拉框」，不再用日历/手填控件。
-   口径（只写注释，界面不显示）：
-     1) 自动模式不过滤日期，渲染时收集其余筛选命中记录的 date/dateEnd，去重排序；
-     2) 渲染结束用这些真实日期重建两个下拉选项，并默认选中区间首日 / 末日；
-     3) 用户改选任一下拉 → 切手动模式，按 r.date~r.dateEnd 与所选区间相交过滤；
-     4) 点清空/重置 → 回到自动模式，重新带出选项与区间。
+/* 20261130t) 质检明细日期：默认「自动」——由数据自己带出区间，不用手填。
+   自动模式口径（只写注释，界面不显示）：
+     1) 不过滤日期，只在渲染时把「其余筛选条件命中的记录」的 date/dateEnd 取最小、最大；
+     2) 渲染结束回填到两个 date 框，于是框里显示的就是下面列表的真实日期范围；
+     3) 用户一旦手改任一日期 → 切手动模式，按 r.date（区间起）~ r.dateEnd（区间止）与所选区间相交过滤；
+     4) 点「清空/重置」→ 回到自动模式，重新带出区间。
    捕获阶段监听 change，保证先切模式再触发页面上的 renderDetailTable。 */
 (function () {
   var _origBulk = window.bulkMatches;
@@ -4472,15 +4467,8 @@ if (typeof window._qcAiBulkCheckpoint === 'function') {
   function isDay(s) { return /^\d{4}-\d{2}-\d{2}$/.test(s); }
   function put(ds) {
     if (!COLLECT || !isDay(ds)) return;
-    if (COLLECT.days.indexOf(ds) < 0) COLLECT.days.push(ds);
     if (!COLLECT.mn || ds < COLLECT.mn) COLLECT.mn = ds;
     if (!COLLECT.mx || ds > COLLECT.mx) COLLECT.mx = ds;
-  }
-  function setOptions(sel, days, ph) {
-    if (!sel) return;
-    var h = '<option value="">' + ph + '</option>';
-    for (var i = 0; i < days.length; i++) h += '<option value="' + days[i] + '">' + days[i] + '</option>';
-    sel.innerHTML = h;
   }
 
   window.bulkMatches = function (r) {
@@ -4503,7 +4491,7 @@ if (typeof window._qcAiBulkCheckpoint === 'function') {
     return true;
   };
 
-  /* 手选日期 → 手动模式（捕获阶段先于元素上的 onchange 执行） */
+  /* 手改日期 → 手动模式（捕获阶段先于元素上的 onchange 执行） */
   try {
     document.addEventListener('change', function (ev) {
       var id = ev && ev.target && ev.target.id;
@@ -4515,15 +4503,13 @@ if (typeof window._qcAiBulkCheckpoint === 'function') {
   if (typeof _origRender === 'function') {
     window.renderDetailTable = function () {
       if (!AUTO) return _origRender.apply(this, arguments);
-      var box = { mn: '', mx: '', days: [] };
+      var box = { mn: '', mx: '' };
       COLLECT = box;
       var out;
       try { out = _origRender.apply(this, arguments); } finally { COLLECT = null; }
       try {
-        var days = box.days.sort();
         var f = document.getElementById('detailDateFrom');
         var t = document.getElementById('detailDateTo');
-        setOptions(f, days, '最早'); setOptions(t, days, '最新');
         if (f) f.value = box.mn || '';
         if (t) t.value = box.mx || box.mn || '';
       } catch (e) {}
@@ -4535,8 +4521,8 @@ if (typeof window._qcAiBulkCheckpoint === 'function') {
   if (typeof _origReset === 'function') {
     window.resetAllDetailFilters = function () {
       AUTO = true; COLLECT = null;
-      setOptions(document.getElementById('detailDateFrom'), [], '最早');
-      setOptions(document.getElementById('detailDateTo'), [], '最新');
+      try { document.getElementById('detailDateFrom').value = ''; } catch (e) {}
+      try { document.getElementById('detailDateTo').value = ''; } catch (e) {}
       return _origReset.apply(this, arguments);
     };
   }
