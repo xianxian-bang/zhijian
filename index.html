@@ -1748,7 +1748,7 @@ table.qc-basic-info-table td { padding:2px 10px !important; line-height:1.2 !imp
 .qc-export-opt:hover { background:var(--gray-50); }
 .qc-export-opt input { margin-top:3px; }
 </style>
-<script src="app20261130al.js?v=20261130am"></script>
+<script src="app20261130an.js?v=20261130an"></script>
 <script>
 /* ===== 20261127 UI 增量覆盖（小文件，避免大文件网页提交失败） =====
  * 在主 app20261117h.js 之后加载，覆盖本轮改动的函数。
@@ -2225,8 +2225,11 @@ function buildReplyDataBlockHtml(r, boxId) {
   if (_qcAgentNames.indexOf('robot') < 0) _qcAgentNames.push('robot');
   var _focus = null;
   try { _focus = qcReplyFocus(r); } catch (_fE) { _focus = null; }
-  html += '<div class="zc-reply-head" onclick="zcToggleReply(this)"><span class="zc-reply-arrow">▸ 点击展开回邮详情</span></div>'
-        + '<div class="zc-reply-body" style="display:none;"><div class="detail-msg-box rc-msgbox">' + renderReplyChatHtml(dr, boxId, _qcAgentNames, _focus) + '</div></div>';
+  /* 20261130an) 没有邮件正文时不渲染空的回邮详情框（按需加载失败/确实无正文都不显示）。 */
+  if (String(dr).trim()) {
+    html += '<div class="zc-reply-head" onclick="zcToggleReply(this)"><span class="zc-reply-arrow">▸ 点击展开回邮详情</span></div>'
+          + '<div class="zc-reply-body" style="display:none;"><div class="detail-msg-box rc-msgbox">' + renderReplyChatHtml(dr, boxId, _qcAgentNames, _focus) + '</div></div>';
+  }
   html += '</div>';
   return html;
 }
@@ -2249,6 +2252,8 @@ renderDetailOverview = function(filtered) {
 /* ---------- 2b) showDetail 包装：注入导航条 ---------- */
 var __zcOrigShowDetail = showDetail;
 showDetail = function(index) {
+  /* 20261130an) 已自动删除的无正文记录不再被加载回调重新打开。 */
+  if (results[index] && results[index]._zcDropped) return;
   window.__zcCurrentDetailIndex = index;
   /* 20261130am) 翻页序列在打开弹窗时定格：提交改判后表格重绘/筛选变化不再打断上一条下一条。 */
   var modal = document.getElementById('recordModal');
@@ -2309,6 +2314,36 @@ function zcQueueCloudWrite() {
   var p = __zcCloudWriteQueue.then(function() { return cloudSaveState(); });
   __zcCloudWriteQueue = p.catch(function() {});
   return p;
+}
+/* 20261130an) 无邮件正文自动删除：只在云端确认不存在回邮正文行时由详情加载链路调用。
+   口径（只写注释，界面不显示）：AZ / 中差评可无邮件正文，不删；网络异常不删。
+   删后写永久删除墓碑，旧缓存/URL 快照/他人设备都不能让这条数据复活。 */
+function qcAutoDropNoContentRecord(r, reason) {
+  if (!r || r._zcDropped) return;
+  r._zcDropped = true;
+  var key = (typeof getStableRecordKey === 'function') ? getStableRecordKey(r) : [r.account || '', r.agent || '', r.order || ''].join('||');
+  /* 先只打标记并关弹窗：加载回调仍持有旧 index，立刻 splice 会让回调打开下一条。
+     等回调跑完再移除数据并重绘。 */
+  if (window.__zcCurrentDetailIndex != null) window.__zcCurrentDetailIndex = null;
+  try { closeRecordModal(); } catch (e) {}
+  showToast('已自动删除无邮件正文的记录，不再显示', 'info');
+  setTimeout(function() {
+    try {
+      if (typeof results !== 'undefined' && results && results.length) {
+        var i = results.indexOf(r);
+        if (i >= 0) results.splice(i, 1);
+      }
+      if (typeof rawData !== 'undefined' && rawData && rawData.length) {
+        for (var j = rawData.length - 1; j >= 0; j--) {
+          var kd = (typeof getStableRecordKey === 'function') ? getStableRecordKey(rawData[j]) : [rawData[j].account || '', rawData[j].agent || '', rawData[j].order || ''].join('||');
+          if (kd === key) rawData.splice(j, 1);
+        }
+      }
+    } catch (e) {}
+    zcAutoRefreshLocalViews();
+    try { if (typeof qcMarkDeleted === 'function') qcMarkDeleted([key], reason || '无邮件正文', 1); } catch (e) {}
+    try { zcQueueCloudWrite(); } catch (e) {}
+  }, 0);
 }
 
 var __zcOrigSubmitAppeal = qcDetailAppealSubmit;
