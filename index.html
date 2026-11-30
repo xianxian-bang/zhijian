@@ -1065,6 +1065,12 @@ body:not(.admin-mode) #knowledgeLibraryWrap td:last-child { display: none !impor
     <span id="qcAiProviderNote" style="font-size:11.5px;color:#0369a1;flex:1;min-width:200px;line-height:1.5;"></span>
     <a id="qcAiProviderKeyLink" href="#" target="_blank" rel="noopener" style="font-size:12px;color:#0369a1;text-decoration:underline;white-space:nowrap;">🔗 去申请 Key</a>
   </div>
+  <div id="qcAiCustomRow" style="display:none;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px;padding:8px 11px;background:#fffbeb;border:1px solid #fde68a;border-radius:6px;">
+    <b style="font-size:12.5px;color:#92400e;">自定义接口：</b>
+    <label style="font-size:12px;color:#92400e;">URL：<input type="text" id="qcAiCustomUrl" placeholder="https://api.example.com/v1/chat/completions" style="width:320px;max-width:100%;padding:5px 8px;border:1px solid #fcd34d;border-radius:5px;font-size:12px;background:#fff;"></label>
+    <label style="font-size:12px;color:#92400e;">模型名：<input type="text" id="qcAiCustomModel" placeholder="例如 deepseek-chat" style="width:180px;padding:5px 8px;border:1px solid #fcd34d;border-radius:5px;font-size:12px;background:#fff;"></label>
+    <button type="button" class="btn btn-outline btn-sm" onclick="qcAiSaveCustomInputs(document.getElementById('qcAiCustomUrl').value, document.getElementById('qcAiCustomModel').value)" style="color:#92400e;border-color:#fcd34d;">💾 保存 URL/模型</button>
+  </div>
   <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px;">
     <input type="password" id="qcAiBulkKey" placeholder="粘贴所选服务商的 API Key" style="flex:1;min-width:220px;padding:7px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:13px;">
     <label style="display:flex;align-items:center;gap:4px;font-size:12px;color:#1e3a8a;white-space:nowrap;">速度：<select id="qcAiSpeedSel" title="已固定为单条顺序判分，自动限速，不可调高" style="padding:4px 6px;border:1px solid #cbd5e1;border-radius:5px;font-size:12px;"><option value="1" selected>1× 自动限速（默认）</option></select></label>
@@ -1734,7 +1740,7 @@ table.qc-basic-info-table td { padding:2px 10px !important; line-height:1.2 !imp
 .qc-export-opt:hover { background:var(--gray-50); }
 .qc-export-opt input { margin-top:3px; }
 </style>
-<script src="app20261130aj.js?v=20261130aj"></script>
+<script src="app20261130ak.js?v=20261130ak"></script>
 <script>
 /* ===== 20261127 UI 增量覆盖（小文件，避免大文件网页提交失败） =====
  * 在主 app20261117h.js 之后加载，覆盖本轮改动的函数。
@@ -3248,8 +3254,13 @@ function zcApplyExternalAi(index) {
                  : qcAiBuildResultFromContent(r, txt, '外部AI粘贴（DeepSeek/豆包）');
   } catch (e) {
     var em = String((e && e.message) || e);
-    showToast('解析失败：' + em + '（请确认回复里有 QC_SCORES_JSON 那段 JSON）', 'error');
-    zcExtAiStatus('解析失败：' + em, '#b91c1c');
+    /* 20261130ak】「复制回邮数据」的提示词只让 AI 输出逐封中文对照，不含打分 JSON；
+       把它贴回「应用 AI 结果」必然解析失败。这里给出准确指引，判分口径不变。 */
+    var _scoreFail = /QC_SCORES_JSON|有效分数/.test(em);
+    showToast('解析失败：' + em + (_scoreFail ? '（打分请改用「复制本单资料」生成的回复）' : ''), 'error');
+    zcExtAiStatus('解析失败：' + em + (_scoreFail
+      ? '。若贴的是「📋 复制回邮数据」生成的回邮优化对照，那段提示只让 AI 输出逐封中文对照、不含 QC_SCORES_JSON 打分；要打分请用「📋 复制本单资料」生成的回复再贴回。'
+      : '。请确认回复里有 QC_SCORES_JSON 那段 JSON。'), '#b91c1c');
     return;
   }
   /* 20261129m) 只解析暂存：不改主数据、不重绘明细/看板、不写 URL、不上传云端。
