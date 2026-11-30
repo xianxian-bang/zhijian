@@ -1725,7 +1725,7 @@ table.qc-basic-info-table td { padding:2px 10px !important; line-height:1.2 !imp
 .qc-export-opt:hover { background:var(--gray-50); }
 .qc-export-opt input { margin-top:3px; }
 </style>
-<script src="app20261130af.js?v=20261130af"></script>
+<script src="app20261130ah.js?v=20261130ah"></script>
 <script>
 /* ===== 20261127 UI 增量覆盖（小文件，避免大文件网页提交失败） =====
  * 在主 app20261117h.js 之后加载，覆盖本轮改动的函数。
@@ -1754,7 +1754,7 @@ function buildReplyDataBlockHtml(r, boxId) {
         + '</div>';
   // 【20261127】是否类登记字段统一映射为「是/否」，三项并排同一列（值只作是否判断，不再展示原始长文本）
   var _regMain = [['是否需要检查流程操作', qcYesNo(r.processCheck)], ['是否有补件', qcYesNo(r.replenishment)], ['是否有退款登记', qcYesNo(r.refundReg)], ['是否有问题反馈', qcYesNo(r.issueFeedback)]];
-  var _regSub = [['退货', rcReturnInfo(r)], ['AZ', rcAzInfo(r)], ['中差评', rcNegReview(r)], ['客户情绪', rcCustEmotion(r)]];
+  var _regSub = [['退货', rcReturnInfo(r)], ['AZ', rcAzInfo(r)], ['中差评', rcNegReview(r)], ['客户情绪', rcCustEmotion(r) || '无']];
   function _regRowHtml(list, cls) {
     var h = '<div class="rc-reg-row ' + cls + '">';
     for (var _i = 0; _i < list.length; _i++) {
@@ -2174,7 +2174,7 @@ function buildReplyDataBlockHtml(r, boxId) {
         + '<div class="rc-base"><span class="rc-base-l">客服</span><span class="rc-base-v">' + escHtml(canonicalAgentName(r.agent)) + '</span></div>'
         + '</div>';
   var _regMain = [['是否需要检查流程操作', qcYesNo(r.processCheck)], ['是否有补件', qcYesNo(r.replenishment)], ['是否有退款登记', qcYesNo(r.refundReg)], ['是否有问题反馈', qcYesNo(r.issueFeedback)]];
-  var _regSub = [['退货', rcReturnInfo(r)], ['AZ', rcAzInfo(r)], ['中差评', rcNegReview(r)], ['客户情绪', rcCustEmotion(r)]];
+  var _regSub = [['退货', rcReturnInfo(r)], ['AZ', rcAzInfo(r)], ['中差评', rcNegReview(r)], ['客户情绪', rcCustEmotion(r) || '无']];
   function _regRowHtml(list, cls) {
     var h = '<div class="rc-reg-row ' + cls + '">';
     for (var _i = 0; _i < list.length; _i++) {
