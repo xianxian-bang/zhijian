@@ -4888,14 +4888,18 @@ if (typeof window._qcAiBulkCheckpoint === 'function') {
         而 updated_at 会被任何设备的写操作刷新，导致「看起来每次都全量拉取」。
    改法：记住最近一次「云端整包成功落地」的时间（qc_boot_snap_at_v1）。
         20261130s：宽限期由 5 分钟延长到 1 小时；
-        20261130q（本次修正）：宽限期内先用 51B 探针比对云端 main.updated_at 与本机基线，
-        「云端没更新」才跳过整包（继续零下载，流量防护不退化）；
-        「云端有更新」（比如 AI 判完一次性同步）立即放行一次全量拉取，
-        不再让同事打开链接仍看到几小时前的旧快照。探针失败时保守放行，避免漏数据。
+        20261130q：宽限期内先用 51B 探针比对云端 main.updated_at 与本机基线，
+        「云端没更新」才跳过整包（继续零下载，流量防护不退化）。
+        20261130as（本次修正）：只比时间戳会被污染的基线骗到——基线在 ar.js:1554
+        解析/落地缓存之前就写入，一旦后续失败，本机缓存还是旧的、基线却等于云端，
+        于是各台机器永远显示各自的旧快照（201/510/952 各不相同）。
+        升级为双校验：时间戳一致「且」本机数据 slim hash == 上次云端落地 hash 才免下载；
+        只要本机数据被改过（导入/判分未同步），即使时间戳一致也清基线 + 强制拉一次云端，
+        保证所有人打开看到同一份最新数据。探针失败同样保守放行。
         手动「🔄 强制同步」走 force=true 不受影响，9 点闸门上传也不受影响。
         用户/申诉等小行照常读，只省 main 大包。 */
 (function () {
-  var GRACE_MS = 60 * 60 * 1000, KEY = 'qc_boot_snap_at_v1', UPD_KEY = 'qc_main_updated_at_v1';
+  var GRACE_MS = 60 * 60 * 1000, KEY = 'qc_boot_snap_at_v1', UPD_KEY = 'qc_main_updated_at_v1', LAND_KEY = 'qc_cloud_landed_hash_v1';
   function grace() {
     try {
       var t = Number(localStorage.getItem(KEY) || 0);
@@ -4903,24 +4907,39 @@ if (typeof window._qcAiBulkCheckpoint === 'function') {
     } catch (e) { return false; }
   }
   function cachedUpd() { try { return localStorage.getItem(UPD_KEY) || ''; } catch (e) { return ''; } }
-  // 宽限期内只做一次轻量探针；云端 updated_at 变了才放行整包，没变继续免下载。
+  function landedHash() { try { return localStorage.getItem(LAND_KEY) || ''; } catch (e) { return ''; } }
+  // 本机当前数据的 slim hash。必须用 cloudStatePayload() 取完整 state，
+  // 口径才与 importAllData(data,'cloud') 落地时记的 LAND_KEY 一致；算失败返回空串=放行。
+  function curHash() {
+    try {
+      if (typeof qcStateHash !== 'function' || typeof qcSlimPayloadString !== 'function') return '';
+      if (typeof cloudStatePayload !== 'function') return '';
+      return qcStateHash(qcSlimPayloadString(cloudStatePayload()));
+    } catch (e) { return ''; }
+  }
+  // 双校验：时间戳变了、探针异常、或本机数据≠上次云端落地数据，都要放行整包。
   function cloudChanged() {
-    if (typeof qcProbeMainUpd !== 'function') return Promise.resolve(false);
+    if (typeof qcProbeMainUpd !== 'function') return Promise.resolve(true);
     return qcProbeMainUpd(true).then(function (upd) {
-      return !!upd && upd !== 'EMPTY' && upd !== cachedUpd();
+      if (!upd || upd === 'EMPTY') return true;
+      if (upd !== cachedUpd()) return true;
+      var land = landedHash(), cur = curHash();
+      if (land && cur && cur !== land) return true; // 本机被动过（未同步）→ 必须拉云端覆盖
+      return false;
     }).catch(function () { return true; });
   }
+  // 放行前清掉可能被污染的基线，确保 ar.js 内部探针也不会再次短路（cloudLoadState 无 force 参数）
+  function clearBaseline() { try { localStorage.removeItem(UPD_KEY); } catch (e) {} }
+  function setFreshStatus() { try { setCloudStatus('数据已是最新', 'var(--success)'); } catch (e) {} }
   var _origFetch = window.qcFetchLatestAndRefresh;
   if (typeof _origFetch === 'function') {
     window.qcFetchLatestAndRefresh = function () {
       var args = arguments, force = args[0];
       if (!force && grace()) {
         return cloudChanged().then(function (changed) {
-          if (!changed) {
-            try { setCloudStatus('已显示本机快照 · 云端无更新', 'var(--success)'); } catch (e) {}
-            return false;
-          }
-          return _origFetch.apply(window, args);
+          if (!changed) { setFreshStatus(); return false; }
+          clearBaseline();
+          return _origFetch.call(window, true); // force=true 跳过内部节流与探针，确保真正拉取
         });
       }
       return _origFetch.apply(window, args);
@@ -4934,10 +4953,8 @@ if (typeof window._qcAiBulkCheckpoint === 'function') {
         try { if (typeof qcCloudLoadUsers === 'function') qcCloudLoadUsers(); } catch (e) {}
         try { if (typeof qcCloudLoadAppealReads === 'function') qcCloudLoadAppealReads(); } catch (e) {}
         return cloudChanged().then(function (changed) {
-          if (!changed) {
-            try { setCloudStatus('已显示本机快照 · 云端无更新', 'var(--success)'); } catch (e) {}
-            return;
-          }
+          if (!changed) { setFreshStatus(); return; }
+          clearBaseline();
           return _origLoad.apply(window, args);
         });
       }
@@ -4948,7 +4965,15 @@ if (typeof window._qcAiBulkCheckpoint === 'function') {
   if (typeof _origImport === 'function') {
     window.importAllData = function (data, source) {
       var ret = _origImport.apply(this, arguments);
-      if (source === 'cloud') { try { localStorage.setItem(KEY, String(Date.now())); } catch (e) {} }
+      if (source === 'cloud') {
+        try { localStorage.setItem(KEY, String(Date.now())); } catch (e) {}
+        // 记录本次云端落地数据的 slim hash，作为下次「本机是否被改过」的基线
+        try {
+          if (typeof qcStateHash === 'function' && typeof qcSlimPayloadString === 'function' && data) {
+            localStorage.setItem(LAND_KEY, qcStateHash(qcSlimPayloadString(data)));
+          }
+        } catch (e) {}
+      }
       return ret;
     };
   }
