@@ -1748,7 +1748,7 @@ table.qc-basic-info-table td { padding:2px 10px !important; line-height:1.2 !imp
 .qc-export-opt:hover { background:var(--gray-50); }
 .qc-export-opt input { margin-top:3px; }
 </style>
-<script src="app20261130an.js?v=20261130an"></script>
+<script src="app20261130ap.js?v=20261130ap"></script>
 <script>
 /* ===== 20261127 UI 增量覆盖（小文件，避免大文件网页提交失败） =====
  * 在主 app20261117h.js 之后加载，覆盖本轮改动的函数。
@@ -3462,6 +3462,8 @@ function qcAiGradeAll(testMode) {
   function progress() { return '（成功 ' + QC_AI_BULK.done + ' 失败 ' + QC_AI_BULK.fail + ' · 单条限速 ' + (paceMs / 1000).toFixed(1) + 's/条）'; }
   function finish(msg) {
     if (QC_AI_BULK.finished) return;
+    var _aborted = balanceAbort || QC_AI_BULK.aborted;
+    var _wasTest = QC_AI_TEST_RERUN;
     if (balanceAbort) {
       msg = '⚠ AI 账户余额不足（402），本次已中止：成功 ' + QC_AI_BULK.done + ' 条，失败 ' + QC_AI_BULK.fail + ' 条。剩余单保持「待AI判分」，未写入错误结果；请到服务商控制台充值或换 Key 后重新点「AI 全量重判」。';
       try { showToast('AI 账户余额不足（402），已中止本次判分', 'error'); } catch (e) {}
@@ -3475,9 +3477,22 @@ function qcAiGradeAll(testMode) {
     log(msg);
     try { renderDetailTable(); } catch (e) {}
     try { if (typeof qcSyncDashboard === 'function') qcSyncDashboard(); } catch (e) {}
-    if (QC_AI_BULK.done > 0 && typeof cloudSaveState === 'function') {
+    /* 20261130ap) 全部判完才一次性同步云端：
+       仅「正常结束（非中止/非测试重跑）+ 成功>0 + 已无待AI判分考核单」时写一次，
+       让所有同事打开链接看到最新质检明细与结论。中止/仍有待判分单则不写（保持半成品不上云）。 */
+    var _pending = 0;
+    try {
+      for (var _qi = 0; _qi < results.length; _qi++) {
+        if (typeof isAssessedResult === 'function' && !isAssessedResult(results[_qi])) continue;
+        if (results[_qi].aiPending === true) _pending++;
+      }
+    } catch (e) {}
+    var _shouldSync = !_aborted && !_wasTest && QC_AI_BULK.done > 0 && _pending === 0;
+    if (_shouldSync && typeof cloudSaveState === 'function') {
       try {
+        try { showToast('AI 已全部判完，正在同步最新质检明细到云端…', 'info'); } catch (e0) {}
         var _sv2 = cloudSaveState();
+        if (_sv2 && _sv2.then) _sv2.then(function(){ try { showToast('已同步云端，其他同事打开链接即可看到最新质检明细与结论', 'success'); } catch (e1) {} });
         if (_sv2 && _sv2.catch) _sv2.catch(function (err) {
           var _m2 = String((err && err.message) || err);
           if (qcIsCloudRestricted(err) || /InsufficientBalance|RESOURCE_EXHAUSTED|restricted/i.test(_m2)) {
@@ -3485,6 +3500,8 @@ function qcAiGradeAll(testMode) {
           }
         });
       } catch (e) {}
+    } else if (QC_AI_BULK.done > 0 && _pending > 0 && typeof setCloudStatus === 'function') {
+      try { setCloudStatus('还有 ' + _pending + ' 条待 AI 判分，暂未同步云端', 'var(--warning)'); } catch (e) {}
     }
   }
   function worker() {
