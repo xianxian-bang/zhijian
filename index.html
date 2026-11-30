@@ -479,6 +479,9 @@ table.ql-table tr:hover td { background: var(--gray-50); }
 /* 20261130u) 批量粘贴收成按钮 + 浮层面板（一行放不下时的唯一可靠解法；面板 fixed 定位不被滚动条裁切） */
 .zc-bulk-toggle { white-space:nowrap; }
 .zc-bulk-toggle.active { border-color:var(--primary); color:var(--primary); background:var(--primary-light); }
+/* 20261130al) 搜索栏行尾常驻「重置/刷新」：放在 filter-line 滚动区外，窄屏不被挤出；与批量粘贴同一视觉高度 */
+#tab-detail .filter-ops { display:flex; align-items:center; gap:6px; flex:0 0 auto; margin-left:6px; }
+#tab-detail .filter-ops .btn { white-space:nowrap; height:30px; padding:4px 8px; font-size:12px; }
 .zc-bulk-panel { display:none; position:fixed; z-index:1600; width:330px; padding:12px; background:#fff; border:1px solid var(--gray-200); border-radius:10px; box-shadow:0 14px 32px rgba(15,23,42,.16); }
 .zc-bulk-panel.show { display:block; }
 .zc-bulk-panel .zc-bulk-head { font-size:11.5px; color:var(--gray-500); line-height:1.5; margin-bottom:8px; }
@@ -1024,6 +1027,11 @@ body:not(.admin-mode) #knowledgeLibraryWrap td:last-child { display: none !impor
         </div>
       <!-- 申诉状态三色角标（筛选栏独立项：清空 与 导出CSV 之间；无范围标签、三项居中） -->
       <div class="appeal-badge-bar" id="appealBadgeBar" style="display:none;"><div class="ab-chip ab-pending" id="abPending" onclick="qcOpenAppealInbox('pending')" title="待审核：待处理的申诉"><span class="ab-dot"></span><span>待审核</span><span class="ab-num" id="abNumPending">0</span></div><div class="ab-chip ab-passed" id="abPassed" onclick="qcOpenAppealInbox('passed')" title="申诉通过：点击查看结果，看过数字即清除"><span class="ab-dot"></span><span>申诉通过</span><span class="ab-num" id="abNumPassed">0</span></div><div class="ab-chip ab-rejected" id="abRejected" onclick="qcOpenAppealInbox('rejected')" title="申诉被拒：点击查看结果，看过数字即清除"><span class="ab-dot"></span><span>申诉被拒</span><span class="ab-num" id="abNumRejected">0</span></div></div>
+      <!-- 20261130al) 重置/刷新按钮放回搜索栏行尾常驻区（在 filter-line 滚动区外，窄屏不会被挤出看不见） -->
+      <div class="filter-ops" id="detailFilterOps">
+        <button type="button" class="btn btn-outline btn-sm" onclick="resetAllDetailFilters()" title="清空质检明细页全部筛选条件，表格恢复未筛选原始全部数据">重置</button>
+        <button type="button" class="btn btn-outline btn-sm" onclick="qcRefreshDetailView()" title="轻量刷新明细：重绘表格并按最新数据同步（走时间戳探针，云端未变化不下载整包）">🔄 刷新</button>
+      </div>
     </div>
     <div id="detailOverview" class="detail-overview"></div>
     <div class="card"><div class="table-wrap" style="max-height:600px;overflow-y:auto;"><table class="data-table" id="detailTable"><thead></thead><tbody></tbody></table></div></div>
@@ -1740,7 +1748,7 @@ table.qc-basic-info-table td { padding:2px 10px !important; line-height:1.2 !imp
 .qc-export-opt:hover { background:var(--gray-50); }
 .qc-export-opt input { margin-top:3px; }
 </style>
-<script src="app20261130ak.js?v=20261130ak"></script>
+<script src="app20261130al.js?v=20261130al"></script>
 <script>
 /* ===== 20261127 UI 增量覆盖（小文件，避免大文件网页提交失败） =====
  * 在主 app20261117h.js 之后加载，覆盖本轮改动的函数。
