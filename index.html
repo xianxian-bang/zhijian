@@ -1081,6 +1081,16 @@ body:not(.admin-mode) #knowledgeLibraryWrap td:last-child { display: none !impor
     <label style="font-size:12px;color:#92400e;">模型名：<input type="text" id="qcAiCustomModel" placeholder="例如 deepseek-chat" style="width:180px;padding:5px 8px;border:1px solid #fcd34d;border-radius:5px;font-size:12px;background:#fff;"></label>
     <button type="button" class="btn btn-outline btn-sm" onclick="qcAiSaveCustomInputs(document.getElementById('qcAiCustomUrl').value, document.getElementById('qcAiCustomModel').value)" style="color:#92400e;border-color:#fcd34d;">💾 保存 URL/模型</button>
   </div>
+  <div id="qcAiCompanyRow" style="display:none;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px;padding:9px 11px;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:6px;">
+    <b style="font-size:12.5px;color:#166534;">公司接口配置（无需 API Key，只存本机浏览器）：</b>
+    <label style="font-size:12px;color:#166534;">接口 URL：<input type="text" id="qcAiCompanyUrl" placeholder="粘贴公司给的接口链接" style="width:300px;max-width:100%;padding:5px 8px;border:1px solid #86efac;border-radius:5px;font-size:12px;background:#fff;"></label>
+    <label style="font-size:12px;color:#166534;">system：<input type="text" id="qcAiCompanySystem" placeholder="linkfox" style="width:100px;padding:5px 8px;border:1px solid #86efac;border-radius:5px;font-size:12px;background:#fff;"></label>
+    <label style="font-size:12px;color:#166534;">scene：<input type="text" id="qcAiCompanyScene" placeholder="product-title" style="width:120px;padding:5px 8px;border:1px solid #86efac;border-radius:5px;font-size:12px;background:#fff;"></label>
+    <label style="font-size:12px;color:#166534;">username：<input type="text" id="qcAiCompanyUsername" placeholder="你的账号/工号" style="width:120px;padding:5px 8px;border:1px solid #86efac;border-radius:5px;font-size:12px;background:#fff;"></label>
+    <label style="font-size:12px;color:#166534;">deptPath：<input type="text" id="qcAiCompanyDeptPath" placeholder="/电商/客服部" style="width:140px;padding:5px 8px;border:1px solid #86efac;border-radius:5px;font-size:12px;background:#fff;"></label>
+    <button type="button" class="btn btn-outline btn-sm" onclick="qcAiSaveCompanyFromUI()" style="color:#166534;border-color:#86efac;">💾 保存配置</button>
+    <span style="font-size:11px;color:#15803d;line-height:1.5;flex:1;min-width:200px;">灰色示例只是格式示范，<b>不是真实值</b>：system 填<b>本质检看板在公司网关登记的系统标识</b>（问 IT：我们质检看板的 system 码是什么）、scene 填判分场景码、URL 均向 IT 索取；username 填你的账号，deptPath 填你的部门路径。</span>
+  </div>
   <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px;">
     <input type="password" id="qcAiBulkKey" placeholder="粘贴所选服务商的 API Key" style="flex:1;min-width:220px;padding:7px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:13px;">
     <label style="display:flex;align-items:center;gap:4px;font-size:12px;color:#1e3a8a;white-space:nowrap;">速度：<select id="qcAiSpeedSel" title="已固定为单条顺序判分，自动限速，不可调高" style="padding:4px 6px;border:1px solid #cbd5e1;border-radius:5px;font-size:12px;"><option value="1" selected>1× 自动限速（默认）</option></select></label>
@@ -1750,7 +1760,7 @@ table.qc-basic-info-table td { padding:2px 10px !important; line-height:1.2 !imp
 .qc-export-opt:hover { background:var(--gray-50); }
 .qc-export-opt input { margin-top:3px; }
 </style>
-<script src="app20261130ar.js?v=20261130ar"></script>
+<script src="app20261201a.js?v=20261201a"></script>
 <script>
 /* ===== 20261127 UI 增量覆盖（小文件，避免大文件网页提交失败） =====
  * 在主 app20261117h.js 之后加载，覆盖本轮改动的函数。
@@ -3413,8 +3423,9 @@ function qcAiGradeAll(testMode) {
       return String((b && b.value) || (m && m.value) || qcAiLoadKey(_prov.id)).trim();
     } catch (e) { return qcAiLoadKey(_prov.id); }
   })();
-  if (!key) { _abortBeforeRun('请先填写「' + _prov.label + '」的 API Key（点面板右上「去申请 Key」）'); return; }
-  qcAiSaveKey(key, _prov.id);
+  // 【20261201】公司接口无需 API Key
+  if (!key && !_prov.noKey) { _abortBeforeRun('请先填写「' + _prov.label + '」的 API Key（点面板右上「去申请 Key」）'); return; }
+  if (!_prov.noKey) qcAiSaveKey(key, _prov.id);
   var _mirror = document.getElementById('qcAiKey'); if (_mirror) _mirror.value = key;
   if (!_prov.direct && !qcAiGetProxyUrl()) { _abortBeforeRun('当前服务商需云函数代理，但代理不可用；请改选「直连」服务商'); return; }
   // 【20261129g】只处理「待AI判分」且参与考核的单，已定型/已有结果一律不碰
