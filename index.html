@@ -5395,3 +5395,42 @@ window.qcEnsureDetailLoaded = function qcEnsureDetailLoaded(r, cb) {
   window.qcPullListReplies = kick;
 })();
   </script>
+<script>
+/* 20261201m 综合修复：
+   ① 提速：拦截 20261130au 每次开页清缓存，保留 v2 数据缓存与 updated_at 基线，
+      恢复 app.js 原生「云端无更新秒开本地缓存」，不再每次刷新重下 2.6MB。
+   ② 回邮详情兜底：按行号从 rawData 回填 results.reply（importAllData 本就按 index 对齐），
+      绕开 key 规范化不一致导致 j/k/l 补丁填不回的问题。口径只写注释，界面不显示。 */
+(function () {
+  try {
+    var PROTECT = { qc_main_updated_at_v1: 1, qc_dashboard_cache_hash_v2: 1,
+      qc_cloud_landed_hash_v1: 1, qc_dashboard_cache_v2: 1, qc_last_write_hash_v1: 1 };
+    var _rm = Storage.prototype.removeItem;
+    Storage.prototype.removeItem = function (k) { if (PROTECT[k]) return; return _rm.apply(this, arguments); };
+  } catch (e) {}
+  function fill() {
+    var i, r, s, n = 0;
+    try {
+      for (i = 0; i < results.length; i++) {
+        r = results[i]; s = rawData[i];
+        if (!r || (typeof r.reply === 'string' && r.reply.trim())) continue;
+        if (s && typeof s.reply === 'string' && s.reply.trim()) {
+          r.reply = s.reply; r._replyNoContent = false; r._replyLoadFailed = false; n++;
+        }
+      }
+    } catch (e) {}
+    return n;
+  }
+  var orig = window.renderDetailTable;
+  if (typeof orig === 'function') window.renderDetailTable = function () { try { fill(); } catch (e) {} return orig.apply(this, arguments); };
+  var origS = window.showDetail;
+  if (typeof origS === 'function') window.showDetail = function () { try { fill(); } catch (e) {} return origS.apply(this, arguments); };
+  var origP = window.afterParse;
+  if (typeof origP === 'function') window.afterParse = function () {
+    var ret = origP.apply(this, arguments);
+    setTimeout(function () { try { fill(); if (typeof renderDetailTable === 'function') renderDetailTable(); } catch (e) {} }, 450);
+    return ret;
+  };
+  window.qcFillRepliesByIndex = fill;
+})();
+  </script>
