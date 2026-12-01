@@ -4961,3 +4961,23 @@ if (typeof window._qcAiBulkCheckpoint === 'function') {
 })();
 </script>
 </html>
+<script>
+/* 20261201e: pending-AI rows hidden as non-assessed because reply text was not uploaded with the new batch. Let pending rows pass so detail table shows them and AI can grade. No data change, no fake pct. */
+(function () {
+  var orig = window.sessionParticipation;
+  if (typeof orig !== 'function') return;
+  window.sessionParticipation = function (r) {
+    var p;
+    try { p = orig(r); } catch (e) { return { mine: 0, total: 0, pct: 0, assessed: true, typeAssessed: false, v: 2 }; }
+    if (!p) p = { mine: 0, total: 0, pct: 0, assessed: false, typeAssessed: false, v: 2 };
+    var isPending = r && (r.aiPending === true || r.grade === '待AI判分');
+    if (isPending && !p.assessed) {
+      var q = {}; for (var k in p) q[k] = p[k];
+      q.assessed = true; q._pendingPass = true;
+      try { r._part = q; } catch (e) {}
+      return q;
+    }
+    return p;
+  };
+})();
+</script>
