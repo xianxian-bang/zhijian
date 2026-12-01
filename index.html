@@ -5309,3 +5309,89 @@ window.qcEnsureDetailLoaded = function qcEnsureDetailLoaded(r, cb) {
   window.qcReplyUploadCloud = schedule;
 })();
           </script>
+<script>
+/* 20261201l 列表占比根治（批量版）：云端主表 reply 全空 + _part 全毒(0)，明细列恒 0。
+   一次性分页拉回全部 qc_reply_v1_ 分片(实测510个,3次请求)建 key->正文映射，
+   给 reply 空的行补回正文并让 sessionParticipation 用真回邮重算，再重绘一次。
+   口径只写注释，界面不显示。只补邮件、只补 reply 空、不覆盖本机已有正文。 */
+(function () {
+  var PREFIX = 'qc_reply_v1_';
+  var PAGE = 200;
+  var started = false, applying = false;
+  function sk(r) {
+    try { if (typeof getStableRecordKey === 'function' && r) return getStableRecordKey(r); } catch (e) {}
+    return [r && r.account || '', r && r.agent || '', r && r.order || ''].join('||');
+  }
+  function db() {
+    try { if (typeof cloudDb !== 'undefined' && cloudDb && typeof cloudDb.from === 'function') return cloudDb; } catch (e) {}
+    return null;
+  }
+  function decode(raw) {
+    try {
+      if (raw && raw.indexOf('LZ1:') === 0 && typeof LZString !== 'undefined' && LZString.decompressFromBase64) {
+        return LZString.decompressFromBase64(raw.slice(4));
+      }
+    } catch (e) {}
+    return raw;
+  }
+  function fetchPage(client, offset, map, done) {
+    client.from('qc_dashboard_state').select('state_key,state_json')
+      .like('state_key', PREFIX + '%').range(offset, offset + PAGE - 1)
+      .then(function (res) {
+        if (res && !res.error && res.data && res.data.length) {
+          for (var i = 0; i < res.data.length; i++) {
+            var row = res.data[i];
+            if (!row || !row.state_key || !row.state_json) continue;
+            var k = row.state_key.slice(PREFIX.length);
+            var raw = decode(row.state_json);
+            try {
+              var o = JSON.parse(raw);
+              if (o && typeof o.text === 'string' && o.text.trim()) map[k] = o.text;
+            } catch (e) {}
+          }
+          if (res.data.length === PAGE) setTimeout(function () { fetchPage(client, offset + PAGE, map, done); }, 120);
+          else done(map);
+        } else done(map);
+      }).catch(function () { done(map); });
+  }
+  function apply(map) {
+    var n = 0, i, r, k, text;
+    try {
+      for (i = 0; i < results.length; i++) {
+        r = results[i];
+        if (!r) continue;
+        if (typeof r.reply === 'string' && r.reply.trim()) continue;
+        if (String(r.bizType || '') === 'AZ' || String(r.bizType || '') === '中差评') continue;
+        k = sk(r); if (!k || k === '||') continue;
+        text = map[encodeURIComponent(k)] || map[k];
+        if (text) {
+          r.reply = text; r._replyNoContent = false; r._replyLoadFailed = false;
+          try { delete r._part; } catch (e) {}
+          try { if (typeof sessionParticipation === 'function') sessionParticipation(r); } catch (e) {}
+          n++;
+        }
+      }
+    } catch (e) {}
+    if (n) { try { renderDetailTable(); } catch (e) {} }
+    window.qcListRepliesPulled = n;
+    return n;
+  }
+  function kick() {
+    if (started || applying) return;
+    started = true;
+    var client = db();
+    if (!client) { started = false; return; }
+    applying = true;
+    fetchPage(client, 0, {}, function (map) { applying = false; apply(map); });
+  }
+  var origRender = window.renderDetailTable;
+  window.renderDetailTable = function () {
+    var ret = origRender.apply(this, arguments);
+    try { kick(); } catch (e) {}
+    return ret;
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { setTimeout(kick, 1500); });
+  else setTimeout(kick, 1500);
+  window.qcPullListReplies = kick;
+})();
+  </script>
