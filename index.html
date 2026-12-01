@@ -5123,3 +5123,104 @@ window.qcEnsureDetailLoaded = function qcEnsureDetailLoaded(r, cb) {
   return true;
 };
 </script>
+<script>
+/* 20261201j 回邮正文防丢：导入即留档，任何同步/补拉都不得清空回邮。
+   口径只写注释，界面不显示。
+   根因：云端主表 rawData.reply 实测 0/2828，已判分靠 510 个分片补拉，
+   待判分 2271 条没有分片 → 详情永远空白，占比 0。 */
+(function () {
+  var KEY = 'qc_reply_archive_v1';
+  var MEM = null;
+  function rk(o) {
+    try { if (typeof getStableRecordKey === 'function') return getStableRecordKey(o); } catch (e) {}
+    return [o && o.account || '', o && o.agent || '', o && o.order || ''].join('||');
+  }
+  function load() {
+    if (MEM) return MEM;
+    try {
+      var x = localStorage.getItem(KEY);
+      if (!x || typeof LZString === 'undefined') { MEM = {}; return MEM; }
+      var o = JSON.parse(LZString.decompressFromUTF16(x));
+      MEM = (o && typeof o === 'object') ? o : {};
+    } catch (e) { MEM = {}; }
+    return MEM;
+  }
+  function save(m) {
+    MEM = m;
+    try { if (typeof LZString !== 'undefined') localStorage.setItem(KEY, LZString.compressToUTF16(JSON.stringify(m))); } catch (e) {}
+  }
+  function archive() {
+    var m = load(), n = 0, i, rp, k;
+    try {
+      for (i = 0; i < rawData.length; i++) {
+        rp = rawData[i] && rawData[i].reply;
+        if (typeof rp !== 'string' || !rp.trim()) continue;
+        k = rk(rawData[i]);
+        if (k && m[k] !== rp) { m[k] = rp; n++; }
+      }
+    } catch (e) {}
+    try {
+      for (i = 0; i < results.length; i++) {
+        rp = results[i] && results[i].reply;
+        if (typeof rp !== 'string' || !rp.trim()) continue;
+        k = rk(results[i]);
+        if (k && m[k] !== rp) { m[k] = rp; n++; }
+      }
+    } catch (e) {}
+    if (n) save(m);
+    return n;
+  }
+  function restore() {
+    var m = load(), n = 0, i, rp, k;
+    try {
+      for (i = 0; i < results.length; i++) {
+        k = rk(results[i]); rp = m[k];
+        if (rp && results[i].reply !== rp) {
+          results[i].reply = rp;
+          results[i]._replyNoContent = false;
+          results[i]._replyLoadFailed = false;
+          n++;
+        }
+      }
+    } catch (e) {}
+    try {
+      for (i = 0; i < rawData.length; i++) {
+        k = rk(rawData[i]); rp = m[k];
+        if (rp && rawData[i].reply !== rp) rawData[i].reply = rp;
+      }
+    } catch (e) {}
+    return n;
+  }
+  window.qcReplyArchive = archive;
+  window.qcReplyRestore = restore;
+  var origAfterParse = window.afterParse;
+  if (typeof origAfterParse === 'function') {
+    window.afterParse = function () {
+      var ret = origAfterParse.apply(this, arguments);
+      try { archive(); restore(); } catch (e) {}
+      return ret;
+    };
+  }
+  var origRender = window.renderDetailTable;
+  if (typeof origRender === 'function') {
+    window.renderDetailTable = function () { try { restore(); } catch (e) {} return origRender.apply(this, arguments); };
+  }
+  var origShow = window.showDetail;
+  if (typeof origShow === 'function') {
+    window.showDetail = function () { try { restore(); } catch (e) {} return origShow.apply(this, arguments); };
+  }
+  var origEnsure = window.qcEnsureDetailLoaded;
+  if (typeof origEnsure === 'function') {
+    window.qcEnsureDetailLoaded = function (r, cb) {
+      if (!r) return false;
+      var rp = load()[rk(r)];
+      if (rp) { r.reply = rp; r._replyNoContent = false; r._replyLoadFailed = false; return false; }
+      return origEnsure(r, cb);
+    };
+  }
+  function boot() { try { archive(); restore(); renderDetailTable(); } catch (e) {} }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { setTimeout(boot, 1200); });
+  else setTimeout(boot, 1200);
+  setInterval(function () { try { archive(); } catch (e) {} }, 10000);
+})();
+      </script>
