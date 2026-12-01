@@ -5075,3 +5075,51 @@ if (typeof window._qcAiBulkCheckpoint === 'function') {
   }
 })();
 </script>
+<script>
+/* 20261201i: RESTORE reply loader that g disabled. Detail shows cloud reply again. Auto-delete stays noop from h. */
+window.qcEnsureDetailLoaded = function qcEnsureDetailLoaded(r, cb) {
+  if (!r) return false;
+  var needReply = (r.reply === undefined || r.reply === null || String(r.reply) === '') && !r._replyNoContent;
+  var needAiRaw = !!(r.aiFinalized && r.aiRaw === undefined);
+  if (!needReply && !needAiRaw) return false;
+  var sk = qcDetailStoreKey(r);
+  if (!sk || sk === '||') { if (needReply) r.reply = ''; if (needAiRaw) r.aiRaw = ''; return false; }
+  var cached = QC_DETAIL_TEXT_CACHE[sk];
+  if (cached && !cached.error) {
+    if (needReply) { r.reply = cached.reply; if (cached.reply) r._replyLoadFailed = false; }
+    if (needAiRaw) r.aiRaw = cached.aiRaw;
+    return false;
+  }
+  if (QC_DETAIL_PENDING[sk]) { if (typeof cb === 'function') QC_DETAIL_PENDING[sk].push(cb); return true; }
+  QC_DETAIL_PENDING[sk] = [];
+  if (typeof cb === 'function') QC_DETAIL_PENDING[sk].push(cb);
+  Promise.all([
+    needReply ? qcFetchDetailRowEx(QC_REPLY_ROW_PREFIX, sk) : Promise.resolve(null),
+    needAiRaw ? qcFetchDetailRowEx(QC_AIRAW_ROW_PREFIX, sk) : Promise.resolve(null)
+  ]).then(function(arr) {
+    var rep = arr[0], ai = arr[1];
+    var failed = (needReply && rep && rep.error) || (needAiRaw && ai && ai.error);
+    if (failed) {
+      if (needReply) { r.reply = ''; r._replyLoadFailed = true; }
+      if (needAiRaw) r.aiRaw = '';
+    } else {
+      var got = { reply: needReply ? (rep && rep.text) || '' : r.reply, aiRaw: needAiRaw ? (ai && ai.text) || '' : r.aiRaw };
+      QC_DETAIL_TEXT_CACHE[sk] = got;
+      if (needReply && rep && rep.ok && !got.reply) { r._replyNoContent = true; }
+      try {
+        for (var i = 0; i < results.length; i++) {
+          if (qcDetailStoreKey(results[i]) === sk) {
+            if (needReply) { results[i].reply = got.reply; results[i]._replyLoadFailed = false; }
+            if (needAiRaw) results[i].aiRaw = got.aiRaw;
+          }
+        }
+      } catch (e) {}
+    }
+    var cbs = QC_DETAIL_PENDING[sk] || [];
+    delete QC_DETAIL_PENDING[sk];
+    for (var j = 0; j < cbs.length; j++) { try { cbs[j](); } catch (e2) {} }
+    try { if (typeof renderDetailTable === 'function') renderDetailTable(); } catch (e3) {}
+  });
+  return true;
+};
+</script>
