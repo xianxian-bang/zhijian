@@ -4937,4 +4937,27 @@ if (typeof window._qcAiBulkCheckpoint === 'function') {
 })();
 </script>
 </body>
+<script>
+/* 20261201c 写回根治：堵住「旧设备时间戳相同→跳过合并→整机覆盖云端」的真凶。
+ * 20261201b 只改了 qcMergeAppealInto（合并时判分优先），但 qcMergeBeforeWrite 在
+ * qcProbeMainUpd 时间戳与本机基线相同时直接 skipped，压根不调用合并 → 本机旧快照整份写回。
+ * 修复：覆盖 qcMergeBeforeWrite，写回前无条件拉云端全量合并（不再信时间戳短路）。
+ * 纯写回路径，正常浏览零额外网络请求。 */
+(function () {
+  var orig = window.qcMergeBeforeWrite;
+  if (typeof orig !== 'function') return;
+  window.qcMergeBeforeWrite = function () {
+    return qcFetchMainRow(true).then(function (res) {
+      var row = res && res.data && res.data.length ? res.data[0] : null;
+      if (row && row.state_json) {
+        try { qcMergeCloudNewRecords(qcDecodeStateJson(row.state_json)); } catch (e) {}
+        try { if (row.updated_at) QC_LAST_SEEN_UPD = row.updated_at; } catch (e) {}
+      }
+      return { merged: true };
+    }).catch(function () {
+      try { return orig(); } catch (e) { return { skipped: true }; }
+    });
+  };
+})();
+</script>
 </html>
