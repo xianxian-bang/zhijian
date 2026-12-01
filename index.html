@@ -5224,3 +5224,88 @@ window.qcEnsureDetailLoaded = function qcEnsureDetailLoaded(r, cb) {
   setInterval(function () { try { archive(); } catch (e) {} }, 10000);
 })();
       </script>
+<script>
+/* 20261201k 导入即上 cloud：把本机回邮正文按 qc_reply_v1_ 分片写进 Supabase，
+   别人打开时走既有 qcEnsureDetailLoaded 补拉链路即可看到详情（含待AI判分）。
+   口径只写注释，界面不显示。键/格式与 migrate_split.js 与读取端 qcFetchDetailRowEx 完全一致。
+   去重：写成功的键记进 qc_reply_uploaded_v1，重复导入/刷新不重传，避免卡顿与流量。 */
+(function () {
+  var PREFIX = 'qc_reply_v1_';
+  var DONE_KEY = 'qc_reply_uploaded_v1';
+  var BATCH = 60;
+  var pending = [];      // 待写 [{key, text}]
+  var queued = {};       // 会话级去重：已进 pending 的键不再二次入队（避免导入+boot重复上传）
+  var timer = null;
+  var running = false;
+  function stableKey(o) {
+    try { if (typeof getStableRecordKey === 'function' && o) return getStableRecordKey(o); } catch (e) {}
+    return [o && o.account || '', o && o.agent || '', o && o.order || ''].join('||');
+  }
+  function enc(text) {
+    try {
+      var json = JSON.stringify({ text: text });
+      if (json.length > 500 * 1024 && typeof LZString !== 'undefined' && LZString.compressToBase64) {
+        return 'LZ1:' + LZString.compressToBase64(json);
+      }
+    } catch (e) {}
+    return JSON.stringify({ text: text });
+  }
+  function loadDone() {
+    try { var x = localStorage.getItem(DONE_KEY); return x ? JSON.parse(x) : {}; } catch (e) { return {}; }
+  }
+  function saveDone(m) { try { localStorage.setItem(DONE_KEY, JSON.stringify(m)); } catch (e) {} }
+  function db() {
+    try { if (typeof cloudDb !== 'undefined' && cloudDb && typeof cloudDb.from === 'function') return cloudDb; } catch (e) {}
+    return null;
+  }
+  function collect() {
+    var done = loadDone(), out = [], i, k, rp;
+    function add(rec) {
+      if (!rec) return;
+      rp = rec.reply;
+      if (typeof rp !== 'string' || !rp.trim()) return;
+      k = stableKey(rec);
+      if (!k || k === '||' || queued[k] || done[k]) return;
+      queued[k] = true;
+      out.push({ key: PREFIX + encodeURIComponent(k), text: rp, rawKey: k });
+    }
+    try { for (i = 0; i < rawData.length; i++) add(rawData[i]); } catch (e) {}
+    try { for (i = 0; i < results.length; i++) add(results[i]); } catch (e) {}
+    return out;
+  }
+  function flush() {
+    if (running || !pending.length) return;
+    var client = db();
+    if (!client) return;
+    running = true;
+    var chunk = pending.splice(0, BATCH);
+    var rows = chunk.map(function (x) { return { state_key: x.key, state_json: enc(x.text), updated_by: 'qc-import-k' }; });
+    client.from('qc_dashboard_state').upsert(rows, { onConflict: 'state_key' }).then(function (res) {
+      if (!res || !res.error) {
+        var done = loadDone();
+        for (var i = 0; i < chunk.length; i++) done[chunk[i].rawKey] = 1;
+        saveDone(done);
+      }
+      running = false;
+      if (pending.length) timer = setTimeout(flush, 300);
+    }).catch(function () { running = false; if (pending.length) timer = setTimeout(flush, 1000); });
+  }
+  function schedule() {
+    try { pending = pending.concat(collect()); } catch (e) {}
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(flush, 1500);
+  }
+  var origAfterParse = window.afterParse;
+  if (typeof origAfterParse === 'function') {
+    window.afterParse = function () {
+      var ret = origAfterParse.apply(this, arguments);
+      try { schedule(); } catch (e) {}
+      return ret;
+    };
+  }
+  function boot() { try { schedule(); } catch (e) {} }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { setTimeout(boot, 2000); });
+  else setTimeout(boot, 2000);
+  window.qcReplyUploadCloud = schedule;
+})();
+          </script>
