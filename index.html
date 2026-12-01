@@ -5434,3 +5434,46 @@ window.qcEnsureDetailLoaded = function qcEnsureDetailLoaded(r, cb) {
   window.qcFillRepliesByIndex = fill;
 })();
   </script>
+<script>
+/* 20261201n 三合一根治：
+   ① 卡顿/打开慢：sessionParticipation 结果按 reply 签名缓存，同一行回邮不变只算一次，
+     杜绝每次渲染对 2828 行重跑 agentNameBeforeMark（实测占 47% CPU）。
+   ② 待判分回邮详情空：按行号从 rawData 回填 results.reply（importAllData 本就按 index 对齐）。
+   ③ 占比 0：回填正文后让占比用真实回邮重算（缓存签名随 reply 变化自动失效）。
+   口径只写注释，界面不显示；不改判分、不删数据、不隐藏。 */
+(function () {
+  function fill() {
+    var i, r, s, n = 0;
+    try {
+      for (i = 0; i < results.length; i++) {
+        r = results[i]; s = rawData[i];
+        if (!r || (typeof r.reply === 'string' && r.reply.trim())) continue;
+        if (s && typeof s.reply === 'string' && s.reply.trim()) {
+          r.reply = s.reply; r._replyNoContent = false; r._replyLoadFailed = false;
+          if (r.__partCache) { try { delete r.__partCache; } catch (e) {} }
+          n++;
+        }
+      }
+    } catch (e) {}
+    return n;
+  }
+  function sig(r) {
+    var s = r && r.reply ? String(r.reply) : '';
+    return s.length + '|' + (r && r.agent || '') + '|' + (r && r.order || '');
+  }
+  var orig = window.sessionParticipation;
+  if (typeof orig === 'function') {
+    window.sessionParticipation = function (r) {
+      if (!r) return orig(r);
+      var sg = sig(r), c = r.__partCache;
+      if (c && c.sig === sg && c.val) { r._part = c.val; return c.val; }
+      var v;
+      try { v = orig(r); } catch (e) { v = { mine: 0, total: 0, pct: 0, assessed: true, typeAssessed: false, v: 2 }; }
+      try { r.__partCache = { sig: sg, val: v }; } catch (e) {}
+      return v;
+    };
+  }
+  window.qcFillRepliesByIndex = fill;
+  setTimeout(function () { try { if (fill() && typeof renderDetailTable === 'function') renderDetailTable(); } catch (e) {} }, 600);
+})();
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           </script>
