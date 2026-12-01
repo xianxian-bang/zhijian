@@ -4916,5 +4916,25 @@ if (typeof window._qcAiBulkCheckpoint === 'function') {
 })();
 </script>
 
+<script>
+/* 20261201b 同步修复：合并时以「已判分」为准，本机旧待判分快照不能覆盖云端已判分结果。纯本地判断，零额外网络请求。 */
+(function () {
+  var JF = ['grade','scores','details','totalScore','issues','reason','passReason','source','aiGrade','aiWhy','aiMail','aiFinalized','aiJudgeAt','aiJudgeModel','aiV2grade','aiV2why','aiCaseSummary','aiExclude','aiRaw','aiPending','aiBatch','aiFailReason','redlineViolation'];
+  function has(o,k){ return !!o && Object.prototype.hasOwnProperty.call(o,k); }
+  function pending(r){ return !!r && (r.aiPending === true || r.grade === '待AI判分'); }
+  function finalized(r){ return !!r && !pending(r) && (r.aiFinalized === true || (typeof r.totalScore === 'number' && r.totalScore >= 0 && !!r.grade)); }
+  var orig = window.qcMergeAppealInto;
+  if (typeof orig !== 'function') return;
+  window.qcMergeAppealInto = function (localR, cloudR) {
+    if (!localR || !cloudR) return orig(localR, cloudR);
+    var lp = pending(localR), cp = pending(cloudR);
+    var snap = {}; JF.forEach(function(f){ if (has(localR,f)) snap[f] = localR[f]; });
+    var ret = orig(localR, cloudR);
+    if (lp && !cp && finalized(cloudR)) { JF.forEach(function(f){ if (has(cloudR,f)) localR[f] = cloudR[f]; }); return true; }
+    if (!lp && cp) { JF.forEach(function(f){ if (has(snap,f)) localR[f] = snap[f]; }); }
+    return ret;
+  };
+})();
+</script>
 </body>
 </html>
