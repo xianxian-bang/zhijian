@@ -4981,3 +4981,19 @@ if (typeof window._qcAiBulkCheckpoint === 'function') {
   };
 })();
 </script>
+<script>
+/* 20261201f SHOW ALL: never hide any row (user requirement). assessed=true for every record; keep real pct/mine/total. Graded 560 rows visible again, 2271 pending show too. */
+(function () {
+  var orig = window.sessionParticipation;
+  if (typeof orig !== 'function') return;
+  window.sessionParticipation = function (r) {
+    var p;
+    try { p = orig(r); } catch (e) { p = { mine: 0, total: 0, pct: 0, typeAssessed: false, v: 2 }; }
+    if (!p) p = { mine: 0, total: 0, pct: 0, typeAssessed: false, v: 2 };
+    var q = {}; for (var k in p) q[k] = p[k];
+    q.assessed = true; q._showAll = true; q.v = 2;
+    try { if (r) r._part = q; } catch (e) {}
+    return q;
+  };
+})();
+</script>
