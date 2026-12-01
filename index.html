@@ -5026,3 +5026,52 @@ if (typeof window._qcAiBulkCheckpoint === 'function') {
   try { window.qcEnsureDetailLoaded = function () { return false; }; } catch (e) {}
 })();
 </script>
+<script>
+/* 20261201h: pct from local reply, show all, no auto-delete, keep reply in LOCAL cache. */
+(function () {
+  try { window.qcAutoDropNoContentRecord = function () { return false; }; } catch (e) {}
+  window.sessionParticipation = function (r) {
+    if (!r) return { mine:0, total:0, pct:0, assessed:true, typeAssessed:false, v:2 };
+    var reply = String(r.reply == null ? '' : r.reply);
+    var res = { mine:0, total:0, pct:0, assessed:true, typeAssessed:false, v:2 };
+    if (reply && reply !== '无联客记录') {
+      var blocks = reply.indexOf('收起') >= 0 ? reply.split('收起') : [reply];
+      var named = 0, target = '';
+      try { target = normalizeAgentName(canonicalAgentName(r.agent)); } catch (e) {}
+      for (var i=0;i<blocks.length;i++) {
+        var b = blocks[i]; if (!b || !b.trim()) continue;
+        var re = /\[(发送成功|发送失败|已撤回)\]/g, mm;
+        while ((mm = re.exec(b)) !== null) {
+          res.total++;
+          var nm = ''; try { nm = agentNameBeforeMark(b, mm.index); } catch (e) {}
+          if (nm) { named++; if (target && agentNameMatches(nm, target)) res.mine++; }
+        }
+      }
+      if (!res.total && reply.indexOf('收起') < 0 && reply.indexOf('拉取时间') < 0) { res.total=1; res.mine=1; }
+      if (res.total && !named) res.mine = res.total;
+    }
+    res.pct = res.total > 0 ? (res.mine/res.total)*100 : 0;
+    try {
+      var bt = String(r.bizType || '');
+      if (bt !== 'AZ' && bt !== '中差评') { try { bt = rcBizType(r); } catch (e) {} }
+      if (bt === 'AZ' || bt === '中差评') res.typeAssessed = true;
+    } catch (e) {}
+    res.assessed = true;
+    try { r._part = res; } catch (e) {}
+    return res;
+  };
+  var origSave = window.qcSaveCacheFromPayload;
+  if (typeof origSave === 'function') {
+    window.qcSaveCacheFromPayload = function (d) {
+      try {
+        if (typeof LZString === 'undefined' || !d || !d.results || !d.rawData) return;
+        var full = {}; for (var k in d) full[k] = d[k];
+        var enc = LZString.compressToUTF16(JSON.stringify(full));
+        if (enc.length > 4500000) return origSave(d);
+        localStorage.setItem('qc_dashboard_cache_v2', enc);
+        localStorage.setItem('qc_dashboard_cache_hash_v2', qcStateHash(qcSlimPayloadString(d)));
+      } catch (e) { try { origSave(d); } catch (e2) {} }
+    };
+  }
+})();
+</script>
