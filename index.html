@@ -4997,3 +4997,32 @@ if (typeof window._qcAiBulkCheckpoint === 'function') {
   };
 })();
 </script>
+<script>
+/* 20261201g: replies come from the imported TABLE, never cloud.
+   1) disable auto-delete (was deleting rows on detail open when cloud had no reply row)
+   2) fix pct=0: recalc poisoned _part once from local reply, keep show-all
+   3) detail uses local reply only, no cloud fetch */
+(function () {
+  var orig = window.sessionParticipation;
+  try { window.qcAutoDropNoContentRecord = function () { return false; }; } catch (e) {}
+  if (typeof orig === 'function') {
+    window.sessionParticipation = function (r) {
+      if (!r) { try { return orig(r); } catch (e) { return null; } }
+      var rp = String(r.reply == null ? '' : r.reply);
+      var hasReply = !!rp.trim() && rp !== '无联客记录';
+      var p = r._part;
+      var isPoison = !!(p && p.v === 2 && !p._real && !p.mine && hasReply);
+      var out;
+      if (isPoison) { try { delete r._part; } catch (e) {} }
+      try { out = orig(r); } catch (e) { out = p; }
+      if (!out) out = { mine: 0, total: 0, pct: 0, typeAssessed: false, v: 2 };
+      var q = {}; for (var k in out) q[k] = out[k];
+      q.assessed = true; q.v = 2;
+      if (hasReply) q._real = true;
+      try { r._part = q; } catch (e) {}
+      return q;
+    };
+  }
+  try { window.qcEnsureDetailLoaded = function () { return false; }; } catch (e) {}
+})();
+</script>
