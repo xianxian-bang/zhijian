@@ -892,7 +892,7 @@ body:not(.admin-mode) #knowledgeLibraryWrap td:last-child { display: none !impor
     <div class="ai-foot-note">
       <b>待审核（红）</b>：实时待处理数量，审核后自动减少；组长看本组、客服看本人、管理员看全部。<br>
       <b>申诉通过（绿）/ 申诉被拒（黄）</b>：结果通知，只统计尚未查看的结果；打开对应分类即视为已读，彩色数字随之清除。<br>
-      <b>刷新规则</b>：申诉数据不在当天实时同步，每天 <b>09:00 之后自动刷新一次</b>（当天没有新增申诉则不下载数据）；确需立即刷新时，由<b>管理员</b>点右上角「🔄 强制同步」。<br>
+      <b>刷新规则</b>：申诉提交、审核结果会即时同步到云端，其它设备<strong>刷新页面</strong>即可看到最新状态。<br>
       统计范围按登录账号 + 客服组织架构自动确定，每条记录可点「查看详情」跳转到该单申诉。
     </div>
   </div>
@@ -985,7 +985,6 @@ body:not(.admin-mode) #knowledgeLibraryWrap td:last-child { display: none !impor
     <div class="header-info" id="dataInfo" style="display:none;">共 <span id="dataCount">0</span> 条数据</div>
     <div class="header-info" id="cloudStatus" style="font-size:12px;color:var(--gray-500);">云端连接中</div>
     <div class="header-info" id="qcGenBadge" style="display:none;font-size:11px;padding:2px 7px;border:1px solid var(--color-border-tertiary);border-radius:6px;white-space:nowrap;">数据批次 v1</div>
-    <button class="btn btn-outline btn-sm admin-only" id="forceSyncBtn" onclick="qcForceResync()" title="仅管理员可用：清除本机旧缓存，强制用云端最新数据刷新（含他人申诉/审核）">🔄 强制同步</button>
     <span class="admin-badge" id="adminBadge" style="display:none;">🔒 管理模式</span><span class="user-chip" id="userChip" style="display:none;"></span>
 <button class="btn btn-outline btn-sm" id="pwdBtn" style="display:none;" onclick="qcOpenPwdModal(false)">修改密码</button><button class="btn btn-outline btn-sm" id="logoutBtn" style="display:none;" onclick="qcLogout()">退出登录</button>
     <button class="btn btn-outline btn-sm" id="qcExportBtn" onclick="qcOpenExportModal()" title="选择模块导出数据，默认 Excel">导出数据</button>
@@ -1760,7 +1759,7 @@ table.qc-basic-info-table td { padding:2px 10px !important; line-height:1.2 !imp
 .qc-export-opt:hover { background:var(--gray-50); }
 .qc-export-opt input { margin-top:3px; }
 </style>
-<script src="app20261202e.js?v=20261202e"></script>
+<script src="app20261202i.js?v=20261202i"></script>
 <script>
 /* ===== 20261127 UI 增量覆盖（小文件，避免大文件网页提交失败） =====
  * 在主 app20261117h.js 之后加载，覆盖本轮改动的函数。
@@ -2436,11 +2435,8 @@ qcDetailAppealDecide = function(index, action, syncKb, customReason) {
   }
   updateAppealStatusFromModules(r);
   if (action === 'approve') applyAppealApprovedGrade(r);
-  if (r.appealAdjusted) {
-    r.appeal.status = Number(r.totalScore) > beforeTotal ? '申诉通过' : '申诉被拒';
-  } else {
-    r.appeal.status = '申诉被拒';
-  }
+  // 【20261202f】按审核动作判定：同意=申诉通过、拒绝=申诉被拒；拒绝不改分。
+  r.appeal.status = (action === 'approve') ? '申诉通过' : '申诉被拒';
   if (action === 'approve' && syncKb && (r.appeal.status === '申诉通过' || r.appeal.status === '部分通过')) {
     try { addAppealReferenceKnowledge(r); } catch (e) {}
   }
@@ -2449,7 +2445,8 @@ qcDetailAppealDecide = function(index, action, syncKb, customReason) {
   try { qcAuditAppend(r, action); } catch (e) {}
   showToast('审核结果已生效，正在后台同步…', 'info');
   function _close(){ try { closeRecordModal(); } catch (e) {} }
-  return zcQueueCloudWrite().then(function() {
+  // 【20261202f】审核即时写云端，所有设备立刻看到一致状态
+  return (typeof zcImmediateCloudSave === 'function' ? zcImmediateCloudSave() : zcQueueCloudWrite()).then(function() {
     showToast(action === 'approve' ? ('已同意申诉：总分 ' + beforeTotal + ' → ' + r.totalScore + '（' + r.grade + '）') : ('已拒绝申诉：' + reason), 'success');
     _close();
     qcDetailAppealRender(index);
@@ -3849,7 +3846,7 @@ if (typeof window._qcAiBulkCheckpoint === 'function') {
     // 中断补传：只此一次；云端仍按原节流策略写，不逐条上传
     if (changed > 0 && typeof cloudSaveState === 'function') {
       try { var p = cloudSaveState(); if (p && p.catch) p.catch(function(){
-        try { showToast('中断结果已恢复到本机，但云端暂未上传，请点「强制同步」补传', 'error'); } catch(e2){}
+        try { showToast('中断结果已恢复到本机，云端暂未上传；刷新页面后可重试同步', 'error'); } catch(e2){}
       }); } catch(e){}
     }
     return true;
@@ -4285,7 +4282,7 @@ if (typeof window._qcAiBulkCheckpoint === 'function') {
   /* ① 非管理员的 cloudSaveState：只落本机，不打云端 */
   if (realSave) {
     window.cloudSaveState = function () {
-      if (isAdminUser() || window.__zcGateUploading === true) return realSave.apply(this, arguments);
+      if (isAdminUser() || window.__zcGateUploading === true || window.__zcForceImmediate === true) return realSave.apply(this, arguments);
       try {
         var payload = cloudStatePayload();
         qcSaveCacheFromPayload(payload);                       // 本机缓存：刷新秒开不丢
@@ -4340,6 +4337,19 @@ if (typeof window._qcAiBulkCheckpoint === 'function') {
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function(){ setTimeout(start, 0); });
   else start();
   window.zcNonAdminGate = { isAdminUser: isAdminUser, dueNow: dueNow, upload: upload, readPending: readPending, hasPending: hasPending, mergePendingBack: mergePendingBack };
+  /* 【20261202f】申诉提交/审核专用：即时写云端，绕过 9 点闸门，让所有设备立刻看到一致状态。
+     只用于这两类操作，日常更新仍走闸门批量上传以省出口流量。成功后清掉本机 pending，避免 9 点重复上传。 */
+  window.zcImmediateCloudSave = function () {
+    window.__zcForceImmediate = true;
+    var p;
+    try { p = realSave.apply(null, arguments); }
+    catch (e) { window.__zcForceImmediate = false; throw e; }
+    window.__zcForceImmediate = false;
+    return Promise.resolve(p).then(function (res) {
+      try { localStorage.removeItem(PENDING_KEY); localStorage.removeItem(SNAP_KEY); } catch (e) {}
+      return res;
+    });
+  };
 })();
 
 /* ---------- 20261130f) 历史冗余数据自动清理（出口流量防护） ----------
@@ -5521,7 +5531,7 @@ window.qcEnsureDetailLoaded = function qcEnsureDetailLoaded(r, cb) {
       if (!lockedAt) { lockedAt = Date.now(); return; }
       if (Date.now() - lockedAt < LOCK_MS) return;
       if (rescued >= MAX_RESCUE) {
-        if (el) { el.textContent = '云端读取超时，请点「强制同步」或刷新页面'; el.style.color = 'var(--danger)'; }
+        if (el) { el.textContent = '云端读取超时，请刷新页面重试'; el.style.color = 'var(--danger)'; }
         lockedAt = 0;
         return;
       }
