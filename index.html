@@ -5490,3 +5490,41 @@ window.qcEnsureDetailLoaded = function qcEnsureDetailLoaded(r, cb) {
   setTimeout(function () { try { if (fill() && typeof renderDetailTable === 'function') renderDetailTable(); } catch (e) {} }, 600);
 })();
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            </script>
+<!-- ===== 20261201p 云端读取超时兜底：修「云端连接中」永久卡死 =====
+ * 根因：主数据 2.3MB 读取慢，QC_FRESH_SYNC_BUSY 置 true 后若 Promise 不 settle，
+ *      锁永不释放，后续所有刷新被挡，顶部状态永远停在初始文案「云端连接中」。
+ * 修法：独立看门狗，只读状态不碰判分/数据；锁超过 25 秒强制解锁，
+ *      重置单例 Promise 后重新拉一次。最多自愈 2 次，避免死循环刷流量。
+ -->
+<script>
+(function () {
+  var LOCK_MS = 25000, CHECK_MS = 3000, MAX_RESCUE = 2;
+  var lockedAt = 0, rescued = 0;
+  function watchdog() {
+    try {
+      if (typeof QC_FRESH_SYNC_BUSY === 'undefined') return;
+      var busy = !!QC_FRESH_SYNC_BUSY;
+      var n = (typeof results !== 'undefined' && results) ? results.length : 0;
+      var el = document.getElementById('cloudStatus');
+      var txt = el ? String(el.textContent || '') : '';
+      // 已有数据 / 已给出终态文案：不需要自愈
+      if (n > 0 || /已同步|已连接|失败|停用|为空库|不可用/.test(txt)) { lockedAt = 0; return; }
+      if (!busy) { lockedAt = 0; return; }
+      if (!lockedAt) { lockedAt = Date.now(); return; }
+      if (Date.now() - lockedAt < LOCK_MS) return;
+      if (rescued >= MAX_RESCUE) {
+        if (el) { el.textContent = '云端读取超时，请点「强制同步」或刷新页面'; el.style.color = 'var(--danger)'; }
+        lockedAt = 0;
+        return;
+      }
+      rescued++; lockedAt = 0;
+      try { QC_FRESH_SYNC_BUSY = false; } catch (e) {}
+      try { QC_MAINROW_PROMISE = null; QC_MAINROW_AT = 0; } catch (e) {}
+      try { QC_BOOT_PROBE_PROMISE = null; QC_BOOT_PROBE_AT = 0; } catch (e) {}
+      if (el) { el.textContent = '云端连接较慢，正在自动重试…'; el.style.color = 'var(--warning)'; }
+      try { if (typeof qcFetchLatestAndRefresh === 'function') qcFetchLatestAndRefresh(true); } catch (e) {}
+    } catch (e) {}
+  }
+  setInterval(watchdog, CHECK_MS);
+})();
+</script>
