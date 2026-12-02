@@ -1760,7 +1760,7 @@ table.qc-basic-info-table td { padding:2px 10px !important; line-height:1.2 !imp
 .qc-export-opt:hover { background:var(--gray-50); }
 .qc-export-opt input { margin-top:3px; }
 </style>
-<script src="app20261202a.js?v=20261202a"></script>
+<script src="app20261202b.js?v=20261202b"></script>
 <script>
 /* ===== 20261127 UI 增量覆盖（小文件，避免大文件网页提交失败） =====
  * 在主 app20261117h.js 之后加载，覆盖本轮改动的函数。
@@ -4289,7 +4289,8 @@ if (typeof window._qcAiBulkCheckpoint === 'function') {
         qcSaveCacheFromPayload(payload);                       // 本机缓存：刷新秒开不丢
         try {
           var slim = qcSlimPayloadString(payload);
-          if (slim && typeof LZString !== 'undefined') localStorage.setItem(SNAP_KEY, LZString.compressToUTF16(slim));
+          // 20261202perf: 13MB 同步压缩会冻结主线程约 5 秒；Worker 后台压缩，格式仍是 compressToUTF16
+          if (slim && typeof qcCompressAsync === 'function') { qcCompressAsync(slim, 'utf16').then(function (enc) { try { localStorage.setItem(SNAP_KEY, enc); } catch (e) {} }).catch(function () {}); }
         } catch (e) {}
         var p = readPending(), nowIso = new Date().toISOString();
         if (!p.since) p.since = nowIso;                         // 保留最早一次变更时间（决定 9 点窗口）
@@ -5077,13 +5078,18 @@ if (typeof window._qcAiBulkCheckpoint === 'function') {
   if (typeof origSave === 'function') {
     window.qcSaveCacheFromPayload = function (d) {
       try {
-        if (typeof LZString === 'undefined' || !d || !d.results || !d.rawData) return;
+        if (typeof LZString === 'undefined' || !d || !d.results || !d.rawData) return Promise.resolve(false);
         var full = {}; for (var k in d) full[k] = d[k];
-        var enc = LZString.compressToUTF16(JSON.stringify(full));
-        if (enc.length > 4500000) return origSave(d);
-        localStorage.setItem('qc_dashboard_cache_v2', enc);
-        localStorage.setItem('qc_dashboard_cache_hash_v2', qcStateHash(qcSlimPayloadString(d)));
-      } catch (e) { try { origSave(d); } catch (e2) {} }
+        var jsonFull = JSON.stringify(full);
+        // 20261202perf: 13MB 缓存压缩同步执行会冻结页面约 5 秒；Worker 后台压缩，格式不变
+        if (typeof qcCompressAsync !== 'function') return origSave(d);
+        return qcCompressAsync(jsonFull, 'utf16').then(function (enc) {
+          if (enc.length > 4500000) return origSave(d);
+          localStorage.setItem('qc_dashboard_cache_v2', enc);
+          localStorage.setItem('qc_dashboard_cache_hash_v2', qcStateHash(qcSlimPayloadString(d)));
+          return true;
+        }).catch(function () { try { return origSave(d); } catch (e2) { return false; } });
+      } catch (e) { try { return origSave(d); } catch (e2) { return Promise.resolve(false); } }
     };
   }
 })();
