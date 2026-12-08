@@ -5507,6 +5507,39 @@ window.qcEnsureDetailLoaded = function qcEnsureDetailLoaded(r, cb) {
   window.qcFillRepliesByIndex = fill;
   setTimeout(function () { try { if (fill() && typeof renderDetailTable === 'function') renderDetailTable(); } catch (e) {} }, 600);
 })();
+</script>
+<script>
+/* 20261208d 终局修正：历史补丁 e~n 层层覆盖 sessionParticipation，h/n 写死 assessed=true，
+   导致占比<50%仍显示"是"。这里保留各层算出的真实占比(mine/total/pct)，只按权威口径重判考核：
+   AZ/中差评强制考核；邮件单占比>=50%且本人有去信才考核。不删历史补丁，避免回邮/缓存/自动删记录回归。 */
+(function () {
+  var layered = window.sessionParticipation;
+  if (typeof layered !== 'function') return;
+  function biz(r) {
+    var bt = String((r && r.bizType) || '');
+    if (bt !== 'AZ' && bt !== '中差评') { try { bt = rcBizType(r); } catch (e) {} }
+    return bt;
+  }
+  window.sessionParticipation = function (r) {
+    if (!r) return { mine: 0, total: 0, pct: 0, assessed: false, typeAssessed: false, v: 2 };
+    var p;
+    try { p = layered(r); } catch (e) { p = null; }
+    if (!p) p = { mine: 0, total: 0, pct: 0, v: 2 };
+    var q = {}; for (var k in p) q[k] = p[k];
+    var bt = biz(r);
+    if (bt === 'AZ' || bt === '中差评') {
+      q.typeAssessed = true; q.assessed = true;
+    } else {
+      q.typeAssessed = false;
+      q.assessed = (Number(p.mine) > 0 && Number(p.pct) >= 50);
+    }
+    q.v = 2;
+    try { r._part = q; } catch (e) {}
+    return q;
+  };
+  // 终局安装后重绘一次，让表格/概览立即用新判定
+  setTimeout(function () { try { if (typeof renderDetailTable === 'function') renderDetailTable(); } catch (e) {} }, 700);
+})();
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            </script>
 <!-- ===== 20261201p 云端读取超时兜底：修「云端连接中」永久卡死 =====
  * 根因：主数据 2.3MB 读取慢，QC_FRESH_SYNC_BUSY 置 true 后若 Promise 不 settle，
