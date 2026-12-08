@@ -2,13 +2,24 @@
 // 强制重新从云端拉取最新数据。用于解决「旧标签缓存了中间状态、显示条数与云端不符」的问题。
 // 必须在任何缓存读取之前执行，因此放在文件最顶部。
 (function(){
+  var CACHE_KEYS = ['qc_main_updated_at_v1','qc_dashboard_cache_v2','qc_dashboard_cache_hash_v2',
+                    'qc_last_write_hash_v1'];
+  function clearQC(){ CACHE_KEYS.forEach(function(k){ try{ localStorage.removeItem(k); }catch(e){} }); }
   try {
     var u = new URL(window.location.href);
     if (u.searchParams.get('fresh') === '1') {
-      ['qc_main_updated_at_v1','qc_dashboard_cache_v2','qc_dashboard_cache_hash_v2',
-       'qc_last_write_hash_v1'].forEach(function(k){ try{ localStorage.removeItem(k); }catch(e){} });
+      clearQC();
       u.searchParams.delete('fresh');
       try { history.replaceState(null, '', u.pathname + u.search + u.hash); } catch(e) {}
+    }
+  } catch(e) {}
+  // 【20261208e·一次性缓存迁移】旧标签里存着「17 条考核」的中间判定，启动探针只看 updated_at
+  // 会误判「缓存=云端」而跳过全量下载，导致刷新后永远是旧数据（与本机的 178 对不上）。
+  // 首次打开本版本自动清一次旧缓存 → 强制对齐云端最新（178）；之后标记落位，正常用缓存。
+  try {
+    if (localStorage.getItem('qc_cache_schema_20261208e') !== '1') {
+      clearQC();
+      localStorage.setItem('qc_cache_schema_20261208e', '1');
     }
   } catch(e) {}
 })();
