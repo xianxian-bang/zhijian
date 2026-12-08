@@ -1,3 +1,18 @@
+// 【20261208 一键清缓存】URL 带 ?fresh=1 时，清掉本看板所有 localStorage 缓存并去掉该参数，
+// 强制重新从云端拉取最新数据。用于解决「旧标签缓存了中间状态、显示条数与云端不符」的问题。
+// 必须在任何缓存读取之前执行，因此放在文件最顶部。
+(function(){
+  try {
+    var u = new URL(window.location.href);
+    if (u.searchParams.get('fresh') === '1') {
+      ['qc_main_updated_at_v1','qc_dashboard_cache_v2','qc_dashboard_cache_hash_v2',
+       'qc_last_write_hash_v1'].forEach(function(k){ try{ localStorage.removeItem(k); }catch(e){} });
+      u.searchParams.delete('fresh');
+      try { history.replaceState(null, '', u.pathname + u.search + u.hash); } catch(e) {}
+    }
+  } catch(e) {}
+})();
+
 // ============================================================
 // 质检标准数据 (严格参照 888csv.csv)
 // ============================================================
