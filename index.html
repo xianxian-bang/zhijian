@@ -1760,7 +1760,7 @@ table.qc-basic-info-table td { padding:2px 10px !important; line-height:1.2 !imp
 .qc-export-opt:hover { background:var(--gray-50); }
 .qc-export-opt input { margin-top:3px; }
 </style>
-<script src="app20261208d.js?v=20261209c"></script>
+<script src="app20261208d.js?v=20261209e"></script>
 <script>
 /* ===== 20261127 UI 增量覆盖（小文件，避免大文件网页提交失败） =====
  * 在主 app20261117h.js 之后加载，覆盖本轮改动的函数。
@@ -4508,18 +4508,118 @@ if (typeof window._qcAiBulkCheckpoint === 'function') {
     if (String(core).replace(/[\s，。；：！？、,.；;:!?«»"“”'’-]/g, '').length < 12) return false;
     return zcFocusEvidenceHasSubstance(core);
   }
-  function addItem(list, seen, kind, em, sentence, refText) {
+  /* 20261209d) skipSubstance：AI 引用的原句能在某一封里精确命中时，说明这封就是判分依据，
+     不再过「套话/无具体事实」过滤——原过滤器只认英/中/法实质词，葡语(reembolso)、意语(rimborso)
+     等会被误杀，表现成「这单根本没标问题邮件」。兜底（关键词打分）仍照旧过滤。 */
+  function addItem(list, seen, kind, em, sentence, refText, skipSubstance) {
     if (!em || !em.body) return;
     var key = String(em.body).replace(/\s+/g, '').substring(0, 60);
     if (seen[key] !== undefined) {
       if (kind === 'bad') list[seen[key]].kind = 'bad';
       return;
     }
-    if (!hasSubstance(sentence)) return;
+    if (!skipSubstance && !hasSubstance(sentence)) return;
     seen[key] = list.length;
     list.push({ kind: kind, body: String(em.body), role: em.role || '',
       refText: refText || (typeof formatEmailRef === 'function' ? formatEmailRef(em) : ''),
       sentence: String(sentence || '').substring(0, 240) });
+  }
+  /* 20261209d) 定位改用与回邮气泡同一套切分（parseReplyChat），不再用 splitReplyEmails。
+     原因：本批联客导出的回邮 862/862 条不含历史版本用的「收起」分隔符，splitReplyEmails
+     会把 4000~14000 字的整段会话当成 1 封 → 顶部永远「第 1 封」、高亮永远落在第一封气泡。
+     parseReplyChat 按「时间戳 + [发送成功]／(拉取时间)」逐封切，与详情气泡一一对应，封号才准确。 */
+  function zcFocusNames() {
+    var out = [];
+    try {
+      if (typeof rawData !== 'undefined' && rawData) {
+        for (var i = 0; i < rawData.length; i++) {
+          var n = rawData[i] && String(rawData[i].agent || '').trim();
+          if (n && out.indexOf(n) < 0) out.push(n);
+        }
+      }
+    } catch (e) {}
+    if (out.indexOf('robot') < 0) out.push('robot');
+    return out;
+  }
+  function zcChatEmails(reply) {
+    var out = [];
+    try {
+      var arr = parseReplyChatFull(String(reply || ''), zcFocusNames());
+      for (var i = 0; i < arr.length; i++) {
+        out.push({
+          idx: i + 1,
+          date: arr[i].sendTime || '',
+          role: arr[i].role === 'customer' ? '客户来信' : '客服回邮',
+          status: arr[i].status || '',
+          amazon: false,
+          body: String(arr[i].body || '')
+        });
+      }
+    } catch (e) {}
+    return out;
+  }
+  function zcNrm(s) { return String(s || '').replace(/\s+/g, '').toLowerCase(); }
+  /* 20261209d) 气泡与依据邮件比对：先精确相等；否则要求两封正文长度接近（比值 ≥0.55）再做互含匹配。
+     原实现只看前 24 字互含，套话模板句会把前后无关的封一起点亮（实测一单亮 3~4 个气泡）。 */
+  function zcBodyMatch(a, b) {
+    var na = String(a || '').replace(/\s+/g, ''), nb = String(b || '').replace(/\s+/g, '');
+    if (!na || !nb) return false;
+    if (na === nb) return true;
+    var ratio = Math.min(na.length, nb.length) / Math.max(na.length, nb.length);
+    if (ratio < 0.55) return false;
+    return qcReplyMsgMatch(a, b);
+  }
+  // 按 AI 判分时引用的原句定位：完整出现或半段（≥8 字）出现；问题单只认客服回邮
+  function zcLocateByQuote(ems, aiMail, kind) {
+    var q = zcNrm((aiMail || {}).quote || '');
+    if (q.length < 4) return null;
+    for (var i = 0; i < ems.length; i++) {
+      if (kind === 'bad' && ems[i].role === '客户来信') continue;
+      var bn = zcNrm(ems[i].body);
+      if (!bn) continue;
+      var hit = bn.indexOf(q) >= 0;
+      if (!hit && q.length >= 16) {
+        var half = q.slice(0, Math.floor(q.length / 2));
+        if (half.length >= 8 && bn.indexOf(half) >= 0) hit = true;
+      }
+      if (!hit) continue;
+      var sents = [];
+      try { sents = getReasonSentences(ems[i].body) || []; } catch (e) {}
+      var sent = '';
+      for (var k = 0; k < sents.length; k++) {
+        if (zcNrm(sents[k]).indexOf(q.slice(0, 12)) >= 0) { sent = sents[k]; break; }
+      }
+      if (!sent) sent = String((aiMail || {}).quote || '');
+      return { email: ems[i], refText: formatEmailRef(ems[i]), evidence: formatEmailRef(ems[i]) + '：「' + String(sent).substring(0, 200) + '」', sentence: sent };
+    }
+    return null;
+  }
+  // 无 aiMail 时的兜底：逐封按维度证据词打分，≥2 个词命中才认，最多取 3 封
+  function zcLocateByTerms(ems, dim, issues, limit, kind) {
+    var terms = [];
+    try { terms = getDimensionEvidenceTerms(dim, issues || []) || []; } catch (e) { terms = []; }
+    if (!terms.length) return [];
+    var scored = [], i, t;
+    for (i = 0; i < ems.length; i++) {
+      if (kind === 'bad' && ems[i].role === '客户来信') continue;
+      var bn = zcNrm(ems[i].body);
+      if (!bn) continue;
+      var sc = 0;
+      for (t = 0; t < terms.length; t++) { var tn = zcNrm(terms[t]); if (tn && bn.indexOf(tn) >= 0) sc++; }
+      if (sc >= 2) scored.push({ i: i, sc: sc });
+    }
+    scored.sort(function (a, b) { return b.sc - a.sc; });
+    var out = [];
+    for (var s = 0; s < scored.length && out.length < (limit || 3); s++) {
+      var em = ems[scored[s].i];
+      var best = '';
+      try {
+        var sents = getReasonSentences(em.body) || [];
+        for (var k = 0; k < sents.length; k++) { if (sents[k] && sents[k].length >= 15) { best = sents[k]; break; } }
+      } catch (e) {}
+      out.push({ email: em, sentence: best || String(em.body).substring(0, 120) });
+    }
+    return out;
   }
   window.qcReplyFocus = function (r) {
     try {
@@ -4546,14 +4646,13 @@ if (typeof window._qcAiBulkCheckpoint === 'function') {
              猜邮件，避免回邮标记停留在改判前的依据上——该维度标记自动取消，其余照常。 */
           if (det._zcMailInvalid) continue;
           if (det.grade !== want) continue;
-          var lo = null;
-          try { lo = getAiLocatedEmail(reply, det.aiMail, !!r.amazonIncluded); } catch (e) {}
-          if (lo && lo.email) { addItem(list, seen, kind, lo.email, lo.evidence || '', lo.refText); continue; }
-          var ev = null;
-          try { ev = getEmailEvidenceList(reply, dn, det.issues || [], 3, !!r.amazonIncluded); } catch (e) {}
-          if (ev && ev.hits) for (var h = 0; h < ev.hits.length; h++) {
-            addItem(list, seen, kind, ev.hits[h].email, ev.hits[h].sentence,
-              (typeof formatEmailRef === 'function' ? formatEmailRef(ev.hits[h].email) : ''));
+          var _ems = zcChatEmails(reply);
+          var lo = zcLocateByQuote(_ems, det.aiMail, kind);
+          if (lo && lo.email) { addItem(list, seen, kind, lo.email, lo.sentence || '', lo.refText, true); continue; }
+          var ev = zcLocateByTerms(_ems, dn, det.issues || [], 3, kind);
+          for (var h = 0; h < ev.length; h++) {
+            addItem(list, seen, kind, ev[h].email, ev[h].sentence,
+              (typeof formatEmailRef === 'function' ? formatEmailRef(ev[h].email) : ''));
           }
         }
       }
@@ -4575,7 +4674,7 @@ if (typeof window._qcAiBulkCheckpoint === 'function') {
           for (var i = 0; i < focus.items.length; i++) {
             var it = focus.items[i];
             var roleOk = !it.role || (it.role === '客户来信' ? x.role === 'customer' : x.role !== 'customer');
-            if (roleOk && qcReplyMsgMatch(x.body, it.body)) { hit = it; break; }
+            if (roleOk && zcBodyMatch(x.body, it.body)) { hit = it; break; }
           }
           if (!hit) return _origBubble.call(this, x, null);
           return _origBubble.call(this, x, { kind: hit.kind, body: hit.body, role: hit.role,
