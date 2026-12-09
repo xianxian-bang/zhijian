@@ -4703,7 +4703,7 @@ function onQualityCheckDone() {
   document.getElementById('detailEmpty').style.display = 'none';
   document.getElementById('detailContent').style.display = 'block';
   document.getElementById('dataInfo').style.display = 'block';
-  document.getElementById('dataCount').textContent = results.length;
+  document.getElementById('dataCount').textContent = qcAssessedCount();
   document.getElementById('detailBadge').textContent = results.length;
   // 【2026-11-23 周度统计改造】每导入一批质检数据，生成一条独立统计记录（只算本批）
   try { qcRecordWeeklyStatBatch(); qcRecordToolBatches(); qcApplyEditedBatchDates(results, rawData); } catch (e) {}
@@ -5087,6 +5087,16 @@ function sessionParticipation(r) {
 }
 // 看板统计准入：只有参与考核的单进数据看板
 function isAssessedResult(r) { return sessionParticipation(r).assessed; }
+// 【20261209b·口径统一】顶部「共 N 条数据」按考核口径显示。
+// 原因是明细表 renderDetailTable 只渲染 isAssessedResult(r)===true 的单，角标 detailBadge 也是这个数；
+// 而 dataCount 原先取 results.length（含占比<50%、停用、无客服等不考核单），两个数必然对不上。
+// 口径：N = 遍历 results 统计 isAssessedResult(r) 为 true 的条数。
+// 不考核的数据本体仍完整保留在 results / rawData / 云端，不物理删除（保留追溯与申诉能力）。
+function qcAssessedCount() {
+  var n = 0;
+  try { for (var i = 0; i < results.length; i++) { if (isAssessedResult(results[i])) n++; } } catch (e) {}
+  return n;
+}
 function recordSendCount(r) { return sessionParticipation(r).mine; }
 // 明细列：count = 该客服本单去信数，pct = 该客服占本单客服去信的比
 function orderSendStat(r) {
@@ -5843,6 +5853,8 @@ function renderDetailTable() {
   document.getElementById('detailTable').innerHTML = html;
   var badge = document.getElementById('detailBadge');
   if (badge) badge.textContent = filtered.length;
+  // 【20261209b】顶部条数随重判 / 删除 / 云端同步刷新，避免只有首次加载时才是考核口径。
+  try { var _dcEl = document.getElementById('dataCount'); if (_dcEl) _dcEl.textContent = qcAssessedCount(); } catch (e) {}
   // 分批渲染：底部条显示进度；全量数字仍在角标与概览（filtered）
   var moreBar = document.getElementById('detailMoreBar');
   var moreInfo = document.getElementById('detailMoreInfo');
@@ -12392,7 +12404,7 @@ function importAllData(data, source) {
   document.getElementById('dashboardEmpty').style.display = 'none';
   document.getElementById('dashboardContent').style.display = 'block';
   document.getElementById('dataInfo').style.display = 'block';
-  document.getElementById('dataCount').textContent = results.length;
+  document.getElementById('dataCount').textContent = qcAssessedCount();
   document.getElementById('detailBadge').textContent = results.length;
   populateFilters();
   renderDetailTable();
