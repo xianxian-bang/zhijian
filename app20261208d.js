@@ -6235,7 +6235,7 @@ function buildReplyDataBlockHtml(r, boxId) {
   for (var _qb = 0; _qb < _qcAgentNames.length; _qb++) { var _qc = canonicalAgentName(_qcAgentNames[_qb]); if (_qc && _qcAgentNames.indexOf(_qc) < 0) _qcAgentNames.push(_qc); }
   if (_qcAgentNames.indexOf('robot') < 0) _qcAgentNames.push('robot');
   var _focus = null;
-  try { _focus = qcReplyFocus(r); } catch (_fE) { _focus = null; }
+  try { _focus = qcReplyFocus(r, _qcAgentNames); } catch (_fE) { _focus = null; }
   html += '<div class="detail-msg-box rc-msgbox">' + renderReplyChatHtml(dr, boxId, _qcAgentNames, _focus) + '</div>';
   // 四个登记字段已上移到“回邮数据”标题行横向并列
   html += '</div>';
@@ -7109,8 +7109,87 @@ function qcLocateRedlineEmail(reply, issues) {
   var sent = String(best.sentence).replace(/\s+/g, ' ').trim().substring(0, 160);
   return { refText: formatEmailRef(best.email), email: best.email, sentence: sent, aiMail: { role: best.email.role, quote: sent.substring(0, 120) } };
 }
+// 【20261209d·重点邮件定位修正】
+// 现象：详情弹窗顶部永远写「第 1 封（客服回邮…）」，红/黄高亮也永远落在第一封气泡。
+// 根因：定位走 splitReplyEmails，它按「收起」切分；而线上 862 条回邮里 0 条含「收起」，
+//       4000~14000 字的整段会话被当成 1 封 → 只有「第 1 封」可选。
+//       详情气泡走的是 parseReplyChat（按「时间戳 + [发送成功]／(拉取时间)」切），能切出 2~12 封。
+// 修复：定位改用 parseReplyChat 的同一套切分，封号与气泡顺序严格一致。
+// 口径：先按 AI 判分时引用的原句精确匹配（含半段匹配）；匹配不到再按维度证据词打分，
+//       需 ≥2 个词命中才认，避免「找不到就标第一封」这种乱指。
+function qcChatFocusLocate(r, kind, agentNames) {
+  var reply = String(r.reply || '');
+  if (!reply || reply === '无联客记录') return null;
+  var arr = [];
+  try { arr = parseReplyChatFull(reply, (agentNames || []).slice()); } catch (e) { return null; }
+  if (!arr.length) return null;
+  function nrm(s) { return String(s || '').replace(/\s+/g, '').toLowerCase(); }
+  var want = kind === 'good' ? '优秀' : '不达标';
+  var quotes = [];
+  for (var d = 0; d < DIM_NAMES.length; d++) {
+    var dim = DIM_NAMES[d];
+    if (dim === '平台禁忌') continue;
+    var det = (r.details || {})[dim] || {};
+    if (det.grade !== want) continue;
+    var q = String((det.aiMail || {}).quote || '');
+    if (q && nrm(q).length >= 4) quotes.push({ dim: dim, q: q, det: det });
+  }
+  // 1) 严格：AI 原句完整出现 / 半段（≥8 字）出现
+  for (var qi = 0; qi < quotes.length; qi++) {
+    var qn = nrm(quotes[qi].q);
+    for (var i = 0; i < arr.length; i++) {
+      if (kind === 'bad' && arr[i].role === 'customer') continue;
+      var bn = nrm(arr[i].body);
+      if (!bn) continue;
+      if (bn.indexOf(qn) >= 0) return qcChatFocusPack(kind, arr, i, quotes[qi].q);
+      if (qn.length >= 16) {
+        var half = qn.slice(0, Math.floor(qn.length / 2));
+        if (half.length >= 8 && bn.indexOf(half) >= 0) return qcChatFocusPack(kind, arr, i, quotes[qi].q);
+      }
+    }
+  }
+  // 2) 兜底：维度证据词打分，≥2 个命中才认
+  var bestI = -1, bestS = 0, bestQ = '';
+  for (var qj = 0; qj < quotes.length; qj++) {
+    var terms = [];
+    try { terms = getDimensionEvidenceTerms(quotes[qj].dim, (quotes[qj].det || {}).issues || []) || []; } catch (e) { terms = []; }
+    if (!terms.length) continue;
+    for (var j = 0; j < arr.length; j++) {
+      if (kind === 'bad' && arr[j].role === 'customer') continue;
+      var b2 = nrm(arr[j].body);
+      if (!b2) continue;
+      var sc = 0;
+      for (var t = 0; t < terms.length; t++) { var tn = nrm(terms[t]); if (tn && b2.indexOf(tn) >= 0) sc++; }
+      if (sc >= 2 && sc > bestS) { bestS = sc; bestI = j; bestQ = quotes[qj].q; }
+    }
+  }
+  if (bestI >= 0) return qcChatFocusPack(kind, arr, bestI, bestQ);
+  return null;
+}
+function qcChatFocusPack(kind, arr, i, quote) {
+  var msg = arr[i] || {};
+  var body = String(msg.body || '');
+  var role = msg.role === 'customer' ? '客户来信' : '客服回邮';
+  var sentence = '';
+  try {
+    var sents = getReasonSentences(body);
+    var qp = String(quote || '').replace(/\s+/g, '').toLowerCase().slice(0, 12);
+    for (var k = 0; k < sents.length; k++) {
+      if (qp && String(sents[k]).replace(/\s+/g, '').toLowerCase().indexOf(qp) >= 0) { sentence = sents[k]; break; }
+    }
+  } catch (e) {}
+  if (!sentence) sentence = String(quote || '').slice(0, 160);
+  return {
+    kind: kind,
+    label: kind === 'good' ? '优秀依据邮件' : '问题邮件',
+    refText: formatEmailRef({ idx: i + 1, role: role, status: msg.status || '', date: msg.sendTime || '' }),
+    body: body,
+    role: role,
+    sentence: sentence
+  };
+}
 // 回邮气泡定位计划：不达标/平台禁忌→红，优秀→黄；只标定位到的那一封
-function qcReplyFocus(r) {
+function qcReplyFocus(r, agentNames) {
   if (!r || r.totalScore === -1) return null;
   var kind = '';
   if (r.redlineViolation === true || r.grade === '不达标') kind = 'bad';
@@ -7118,6 +7197,12 @@ function qcReplyFocus(r) {
   if (!kind) return null;
   var reply = String(r.reply || '');
   var target = null;
+  // 【20261209d】非红线单优先用与气泡同源的切分定位（修复「永远第 1 封」）
+  if (!r.redlineViolation) {
+    var _cf = null;
+    try { _cf = qcChatFocusLocate(r, kind, agentNames); } catch (_e) { _cf = null; }
+    if (_cf) return _cf;
+  }
   if (r.redlineViolation) {
     // 【R30】旧版红线判定可能已失效：先按当前规则复核，复核不命中就不标红（避免指着正常邮件说违规）
     var _nowRed = null;
