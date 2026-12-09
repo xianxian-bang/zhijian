@@ -1760,7 +1760,7 @@ table.qc-basic-info-table td { padding:2px 10px !important; line-height:1.2 !imp
 .qc-export-opt:hover { background:var(--gray-50); }
 .qc-export-opt input { margin-top:3px; }
 </style>
-<script src="app20261208d.js?v=20261209e"></script>
+<script src="app20261208d.js?v=20261209f"></script>
 <script>
 /* ===== 20261127 UI 增量覆盖（小文件，避免大文件网页提交失败） =====
  * 在主 app20261117h.js 之后加载，覆盖本轮改动的函数。
@@ -4558,7 +4558,9 @@ if (typeof window._qcAiBulkCheckpoint === 'function') {
     } catch (e) {}
     return out;
   }
-  function zcNrm(s) { return String(s || '').replace(/\s+/g, '').toLowerCase(); }
+  // 归一化只保留字母/数字/汉字：AI 引用常把半角标点写成全角（, → ，）或改动空格，
+  // 按原字符比对会误判成「引用不存在」，实测约 6% 的引用因此定位失败。
+  function zcNrm(s) { return String(s || '').toLowerCase().replace(/[^\w\u4e00-\u9fa5]/g, ''); }
   /* 20261209d) 气泡与依据邮件比对：先精确相等；否则要求两封正文长度接近（比值 ≥0.55）再做互含匹配。
      原实现只看前 24 字互含，套话模板句会把前后无关的封一起点亮（实测一单亮 3~4 个气泡）。 */
   function zcBodyMatch(a, b) {
