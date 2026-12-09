@@ -1759,7 +1759,7 @@ table.qc-basic-info-table td { padding:2px 10px !important; line-height:1.2 !imp
 .qc-export-opt:hover { background:var(--gray-50); }
 .qc-export-opt input { margin-top:3px; }
 </style>
-<script src="app20261208d.js?v=20261208e"></script>
+<script src="app20261208d.js?v=20261209a"></script>
 <script>
 /* ===== 20261127 UI 增量覆盖（小文件，避免大文件网页提交失败） =====
  * 在主 app20261117h.js 之后加载，覆盖本轮改动的函数。
@@ -5540,7 +5540,61 @@ window.qcEnsureDetailLoaded = function qcEnsureDetailLoaded(r, cb) {
   // 终局安装后重绘一次，让表格/概览立即用新判定
   setTimeout(function () { try { if (typeof renderDetailTable === 'function') renderDetailTable(); } catch (e) {} }, 700);
 })();
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           </script>
+</script>
+<script>
+/* 20261209a 云端固化 _part 优先（修复 349 条只剩 17 条的回归）：
+   云端正把回邮原文拆到独立行（qc_reply_v1_*），主 state 的 rawData/results.reply 全为空串；
+   但每条 results 都已固化 _part(v2)，其中 assessed=true 恰好 178 条（pct>=50 且 mine>0）。
+   历史补丁 e~n 却从「空 reply」重算占比 → total=0/mine=0 → 绝大多数被判「不考核」，
+   明细只剩 17 条（只有 AZ/中差评强制考核那批）。本层装在补丁链最外层：
+   ① 只要 _part 是有效固化值（v2 且 total>0），直接采信它的 mine/total/pct，绝不重算；
+   ② 用内存 SAVED 兜底：见过一次有效 _part 就记住，之后哪怕被内层补丁污染的 total=0 覆盖，
+      也能恢复真值；数据重判后 _part 变化会自动更新 SAVED，不会用旧值。
+   ③ 仅当 _part 缺失/total=0 时才交给历史层（本机有真实回邮的场景）。
+   不删历史补丁、不改判分、不删数据、不写云端（SAVED 只在内存）。 */
+(function () {
+  var layered = window.sessionParticipation;
+  if (typeof layered !== 'function') return;
+  var SAVED = {};
+  function keyOf(r) { return [(r && r.order) || '', (r && r.agent) || '', (r && r.account) || ''].join('|'); }
+  function biz(r) {
+    var bt = String((r && r.bizType) || '');
+    if (bt !== 'AZ' && bt !== '中差评') { try { bt = rcBizType(r); } catch (e) {} }
+    return bt;
+  }
+  function decide(src, r) {
+    var bt = biz(r);
+    var q = { mine: Number(src.mine) || 0, total: Number(src.total) || 0, pct: Number(src.pct) || 0,
+              typeAssessed: false, assessed: false, v: 2 };
+    if (bt === 'AZ' || bt === '中差评') { q.typeAssessed = true; q.assessed = true; }
+    else { q.assessed = (q.mine > 0 && q.pct >= 50); }
+    return q;
+  }
+  window.sessionParticipation = function (r) {
+    if (!r) return { mine: 0, total: 0, pct: 0, assessed: false, typeAssessed: false, v: 2 };
+    var k = keyOf(r), cp = r._part;
+    // 见到有效固化值就记入内存兜底
+    if (cp && cp.v === 2 && Number(cp.total) > 0) {
+      SAVED[k] = { mine: cp.mine, total: cp.total, pct: cp.pct };
+    }
+    var src = (cp && cp.v === 2 && Number(cp.total) > 0) ? cp : (SAVED[k] || null);
+    if (src) {
+      var q = decide(src, r);
+      try { r._part = q; } catch (e) {}
+      return q;
+    }
+    // _part 无效/缺失：交给历史层（本机有真实回邮可重算）
+    var p;
+    try { p = layered(r); } catch (e) { p = null; }
+    if (!p) p = { mine: 0, total: 0, pct: 0, typeAssessed: false, v: 2 };
+    var q2 = decide(p, r);
+    try { r._part = q2; } catch (e) {}
+    return q2;
+  };
+  // 安装后重绘一次，让表格/概览立即用 178 条口径
+  setTimeout(function () { try { if (typeof renderDetailTable === 'function') renderDetailTable(); } catch (e) {} }, 900);
+})();
+</script>
 <!-- ===== 20261201p 云端读取超时兜底：修「云端连接中」永久卡死 =====
  * 根因：主数据 2.3MB 读取慢，QC_FRESH_SYNC_BUSY 置 true 后若 Promise 不 settle，
  *      锁永不释放，后续所有刷新被挡，顶部状态永远停在初始文案「云端连接中」。
