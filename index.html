@@ -5029,6 +5029,31 @@ if (typeof window._qcAiBulkCheckpoint === 'function') {
   };
 })();
 </script>
+<script>
+/* 20261210d 回邮详情兜底：主表 rawData.reply 为空，正文只存在 qc_reply_v1_* 分片。
+   本机旧缓存若留下 _replyNoContent / QC_DETAIL_TEXT_CACHE 空值 / __replyCloudAuthority，
+   打开详情会跳过补拉，页面就只剩元数据、看不到任何邮件正文。
+   这里在打开详情时清掉这些旧标记，强制走一次云端分片补拉；同一单 30 秒内只强制一次，避免死循环。 */
+(function(){
+  var orig = window.showDetail;
+  if (typeof orig !== 'function') return;
+  var lastForce = {};
+  window.showDetail = function(index){
+    var r = (typeof results !== 'undefined' && results) ? results[index] : null;
+    if (r && !String(r.reply || '').trim() && !r.noAgentReply) {
+      var k = '';
+      try { if (typeof getStableRecordKey === 'function') k = getStableRecordKey(r); } catch(e){}
+      var now = Date.now();
+      if (!k || now - (lastForce[k] || 0) > 30000) {
+        if (k) lastForce[k] = now;
+        try { delete r._replyNoContent; delete r._replyLoadFailed; delete r.__replyCloudAuthority; } catch(e){}
+        try { if (k && typeof QC_DETAIL_TEXT_CACHE !== 'undefined') delete QC_DETAIL_TEXT_CACHE[k]; } catch(e){}
+      }
+    }
+    return orig.apply(this, arguments);
+  };
+})();
+</script>
 </body>
 <script>
 /* 20261201c 写回根治：堵住「旧设备时间戳相同→跳过合并→整机覆盖云端」的真凶。
