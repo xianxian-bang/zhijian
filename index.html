@@ -1760,7 +1760,7 @@ table.qc-basic-info-table td { padding:2px 10px !important; line-height:1.2 !imp
 .qc-export-opt:hover { background:var(--gray-50); }
 .qc-export-opt input { margin-top:3px; }
 </style>
-<script src="app20261208d.js?v=20261209f"></script>
+<script src="app20261210a.js?v=20261210a"></script>
 <script>
 /* ===== 20261127 UI 增量覆盖（小文件，避免大文件网页提交失败） =====
  * 在主 app20261117h.js 之后加载，覆盖本轮改动的函数。
@@ -2966,19 +2966,11 @@ function zcNormalizeDimNames(text) {
 function zcExternalAiPromptText(index) {
   var r = results[index];
   if (!r || typeof qcAiCollectContext !== 'function') return '';
-  var ctx = qcAiCollectContext(r);
-  var msgs = qcAiBuildMessages(ctx);
+  /* 20261210：提示词只由 qcAiBuildMessages 生成，内置判分与外部「复制本单资料」逐字相同。
+     本单信息/顾客来信已由该函数统一注入，这里不再另拼，避免两路口径漂移。 */
+  var msgs = qcAiBuildMessages(qcAiCollectContext(r));
   var parts = [];
-  parts.push('【本单信息】平台单号：' + (r.order || '-') + '\n账号：' + (r.account || '-')
-    + '\n客服：' + (r.agent || '-') + '\n日期：' + (r.date || '-')
-    + '\n请按下面的任务要求对这一单独立复核，不要参考任何系统原判分。');
-  /* 顾客来信若不在回邮原文里则单独附上，保证「复制所有信息」不漏字段 */
-  if (r.customer && String(r.reply || '').indexOf(String(r.customer).slice(0, 40)) < 0) {
-    parts.push('【顾客来信原文】\n' + r.customer);
-  }
-  for (var i = 0; i < msgs.length; i++) {
-    parts.push((msgs[i].role === 'system' ? '【任务要求与输出格式（必须严格遵守）】\n' : '') + msgs[i].content);
-  }
+  for (var i = 0; i < msgs.length; i++) parts.push(String(msgs[i].content || ''));
   return parts.join('\n\n');
 }
 function zcExtAiStatus(msg, color) {
@@ -5304,25 +5296,10 @@ window.qcEnsureDetailLoaded = function qcEnsureDetailLoaded(r, cb) {
     return n;
   }
   function restore() {
-    var m = load(), n = 0, i, rp, k;
-    try {
-      for (i = 0; i < results.length; i++) {
-        k = rk(results[i]); rp = m[k];
-        if (rp && results[i].reply !== rp) {
-          results[i].reply = rp;
-          results[i]._replyNoContent = false;
-          results[i]._replyLoadFailed = false;
-          n++;
-        }
-      }
-    } catch (e) {}
-    try {
-      for (i = 0; i < rawData.length; i++) {
-        k = rk(rawData[i]); rp = m[k];
-        if (rp && rawData[i].reply !== rp) rawData[i].reply = rp;
-      }
-    } catch (e) {}
-    return n;
+    /* 20261210：本机归档不再回灌正文。历史补丁会把别的单的回邮盖到本单上，
+       页面详情与云端分片不一致（实测 114-5911779-5170634 被 Pietro 会话覆盖）。
+       云端 qc_reply_v1_* 分片才是唯一权威；归档只留作备份，不再参与渲染。 */
+    return 0;
   }
   window.qcReplyArchive = archive;
   window.qcReplyRestore = restore;
@@ -5346,8 +5323,8 @@ window.qcEnsureDetailLoaded = function qcEnsureDetailLoaded(r, cb) {
   if (typeof origEnsure === 'function') {
     window.qcEnsureDetailLoaded = function (r, cb) {
       if (!r) return false;
-      var rp = load()[rk(r)];
-      if (rp) { r.reply = rp; r._replyNoContent = false; r._replyLoadFailed = false; return false; }
+      /* 20261210：已由云端分片接管正文的单，直接放行，绝不再用本机归档覆盖。 */
+      if (r.__replyCloudAuthority) return false;
       return origEnsure(r, cb);
     };
   }
@@ -5445,8 +5422,8 @@ window.qcEnsureDetailLoaded = function qcEnsureDetailLoaded(r, cb) {
 <script>
 /* 20261201l 列表占比根治（批量版）：云端主表 reply 全空 + _part 全毒(0)，明细列恒 0。
    一次性分页拉回全部 qc_reply_v1_ 分片(实测510个,3次请求)建 key->正文映射，
-   给 reply 空的行补回正文并让 sessionParticipation 用真回邮重算，再重绘一次。
-   口径只写注释，界面不显示。只补邮件、只补 reply 空、不覆盖本机已有正文。 */
+   给所有能匹配到分片的行盖上云端正文并让 sessionParticipation 用同一份正文重算，再重绘一次。
+   口径只写注释，界面不显示。20261210 起：云端分片为唯一权威，覆盖本机旧正文。 */
 (function () {
   var PREFIX = 'qc_reply_v1_';
   var PAGE = 200;
@@ -5493,29 +5470,38 @@ window.qcEnsureDetailLoaded = function qcEnsureDetailLoaded(r, cb) {
       for (i = 0; i < results.length; i++) {
         r = results[i];
         if (!r) continue;
-        if (typeof r.reply === 'string' && r.reply.trim()) continue;
-        if (String(r.bizType || '') === 'AZ' || String(r.bizType || '') === '中差评') continue;
         k = sk(r); if (!k || k === '||') continue;
         text = map[encodeURIComponent(k)] || map[k];
-        if (text) {
-          r.reply = text; r._replyNoContent = false; r._replyLoadFailed = false;
-          try { delete r._part; } catch (e) {}
-          try { if (typeof sessionParticipation === 'function') sessionParticipation(r); } catch (e) {}
-          n++;
-        }
+        if (!text) continue;
+        if (r.reply === text && r.__replyCloudAuthority) continue;
+        /* 云端分片覆盖本机正文；同时清掉固化的 _part 与签名缓存，按同一份正文重算占比。 */
+        r.reply = text; r._replyNoContent = false; r._replyLoadFailed = false;
+        r.__replyCloudAuthority = true; r.__partForceCloud = true;
+        try { delete r._part; } catch (e) {}
+        try { delete r.__partCache; } catch (e) {}
+        try { if (typeof sessionParticipation === 'function') sessionParticipation(r); } catch (e) {}
+        n++;
       }
     } catch (e) {}
     if (n) { try { renderDetailTable(); } catch (e) {} }
     window.qcListRepliesPulled = n;
     return n;
   }
+  var readyResolve = null;
+  function markReady() { try { if (readyResolve) { readyResolve(); readyResolve = null; } } catch (e) {} }
+  /* 判分入口会等这个 Promise（最多 12 秒），确保 AI 看到的就是页面详情那份云端正文。 */
+  window.qcCloudRepliesReady = new Promise(function (res) {
+    readyResolve = res;
+    setTimeout(markReady, 12000);
+  });
   function kick() {
-    if (started || applying) return;
+    if (started || applying) return window.qcCloudRepliesReady;
     started = true;
     var client = db();
-    if (!client) { started = false; return; }
+    if (!client) { started = false; markReady(); return window.qcCloudRepliesReady; }
     applying = true;
-    fetchPage(client, 0, {}, function (map) { applying = false; apply(map); });
+    fetchPage(client, 0, {}, function (map) { applying = false; apply(map); markReady(); });
+    return window.qcCloudRepliesReady;
   }
   var origRender = window.renderDetailTable;
   window.renderDetailTable = function () {
@@ -5675,6 +5661,17 @@ window.qcEnsureDetailLoaded = function qcEnsureDetailLoaded(r, cb) {
   window.sessionParticipation = function (r) {
     if (!r) return { mine: 0, total: 0, pct: 0, assessed: false, typeAssessed: false, v: 2 };
     var k = keyOf(r), cp = r._part;
+    // 【20261210】正文被云端分片替换后强制重算：清掉 SAVED 旧值与签名缓存，
+    // 让内层 h/n 按新 reply 现算 mine/total，再由下方 decide 重判考核。
+    if (r.__partForceCloud) {
+      try { delete r.__partForceCloud; delete SAVED[k]; delete r.__partCache; } catch (e) {}
+      var pf;
+      try { pf = layered(r); } catch (e) { pf = null; }
+      if (!pf) pf = { mine: 0, total: 0, pct: 0, v: 2 };
+      var qf = decide(pf, r);
+      try { r._part = qf; } catch (e) {}
+      return qf;
+    }
     // 见到有效固化值就记入内存兜底
     if (cp && cp.v === 2 && Number(cp.total) > 0) {
       SAVED[k] = { mine: cp.mine, total: cp.total, pct: cp.pct };
