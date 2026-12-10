@@ -5,3 +5,9 @@
  * ============================================================ */
 window.SUPABASE_URL = 'https://qmbindivbsgpphxwsdca.supabase.co';
 window.SUPABASE_ANON_KEY = 'sb_publishable_YXFTpPneT4-eK7Cjf4Y66w_vHqasFWh';
+/* 20261210b: 知识库摘要覆盖脚本（app.js 加载后再注入） */
+window.addEventListener('load', function () {
+  var s = document.createElement('script');
+  s.src = 'kb20261210b.js?v=20261210b';
+  document.head.appendChild(s);
+});
