@@ -5002,38 +5002,11 @@ if (typeof window._qcAiBulkCheckpoint === 'function') {
   try { zcSyncBulkBadge(); } catch (e) {}
 })();
 
-/* 20261130au) 取消一切"免下载"判断 + 连本机数据缓存本体一起清，改为每次打开强制拉云端全量。
-   历史教训（aq/as/at 连续返工）：时间戳基线 qc_main_updated_at_v1 会被任何设备的写操作、
-   失败落地污染——本机缓存是旧的、基线却等于云端，探针永远判"无更新"，于是各台机器
-   各看各的旧快照（201/510/952）、AI 判完的结果迟迟不同步。任何基于该基线的判断都不可靠。
-   at 版只清了基线键、没清数据缓存本体 qc_dashboard_cache_v2，导致 qcLoadCacheFast() 仍先把
-   旧缓存（含已判完却仍标"待AI判分"的单）渲染出来；一旦探针竞态走短路，旧状态就留在界面上。
-   现在连 qc_dashboard_cache_v2 与两套 hash 一起清，ar.js 探针必然失效，必走一次完整下载 +
-   importAllData('cloud') 全量替换，所有人打开都看到同一份云端最新数据。
-   代价：每次打开约 840KB（月均 0.7GB，5GB 额度的 14%，可接受），换数据一致性。
-   qcFetchLatestAndRefresh 与 cloudLoadState 共用单例下载，不会重复拉取。
-   保留项：API Key / provider / 自定义模型 / 组织架构 / 知识库本机权威副本 / 管理员态一律不清。
-   手动"强制同步"、9 点申诉闸门、AI 判分进行中的本地数据均不受影响。 */
-(function () {
-  // 只清"数据缓存 + 探针基线"，白名单外的配置（API Key 等）绝不动
-  var KEYS = ['qc_main_updated_at_v1', 'qc_dashboard_cache_hash_v2',
-              'qc_boot_snap_at_v1', 'qc_cloud_landed_hash_v1',
-              'qc_dashboard_cache_v2', 'qc_dashboard_cache_v1',
-              'qc_dashboard_cache_hash_v1', 'qc_last_write_hash_v1'];
-  function clearBaselines() {
-    for (var i = 0; i < KEYS.length; i++) {
-      try { localStorage.removeItem(KEYS[i]); } catch (e) {}
-    }
-  }
-  // 立即清一次：覆盖 initCloudBase 认证后触发的 cloudLoadState()
-  clearBaselines();
-  // DOMContentLoaded 时再清一次：覆盖 ar.js:12079 的 qcFetchLatestAndRefresh(false)
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', clearBaselines);
-  } else {
-    clearBaselines();
-  }
-})();
+/* 20261210c 修复：撤掉 20261130au 的「开页立即清空本机数据缓存」。
+   该清缓存脚本在 20261201m 的 removeItem 保护脚本之前执行，保护来不及生效，
+   于是每次刷新都会先变空，等云端全量回来才恢复；云端一抖动就出现「全部数据没了」。
+   现在保留本机缓存作为兜底：云端读取成功时 importAllData('cloud') 仍会完整覆盖，
+   云端失败时 qcLoadCacheFast() 能立刻渲染上次数据，消除空白空窗。 */
 </script>
 
 <script>
