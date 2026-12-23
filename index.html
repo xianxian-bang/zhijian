@@ -4191,10 +4191,9 @@ if (typeof window._qcAiBulkCheckpoint === 'function') {
   var IMMEDIATE_ADMIN = '李鲜';                     // 唯一即时同步账号（按云端 qc_users 的 role=admin 确认）
 
   function isAdminUser() {
-    try {
-      if (!(typeof AUTH !== 'undefined' && AUTH && AUTH.role === 'admin')) return false;
-      return String(AUTH.name || '').trim() === IMMEDIATE_ADMIN;
-    } catch (e) { return false; }
+    // 20261223: 所有账号即时同步云端，取消「仅李鲜即时、其余攒本机9点传」闸门。
+    // 根治不同浏览器各自存本机待传快照、互相盖回导致的数据不一致。
+    return true;
   }
   function todayKey() {
     var d = new Date();
@@ -4358,7 +4357,7 @@ if (typeof window._qcAiBulkCheckpoint === 'function') {
    ③ 触发：每日 9 点同步成功后调一次；即时同步账号（李鲜）在页面加载后延迟调一次。 */
 (function () {
   var DAY_KEY = 'qc_autoclean_v1', AUDIT_KEY = 'qc_appeal_audit';
-  var AUDIT_KEEP_DAYS = 2, TOMB_KEEP_DAYS = 60, RUN_DELAY = 12000;
+  var AUDIT_KEEP_DAYS = 365000, TOMB_KEEP_DAYS = 60, RUN_DELAY = 12000; // 20261223: 停用申诉审计日志自动清理
   function today() {
     var d = new Date();
     return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2);
@@ -5054,7 +5053,7 @@ if (typeof window._qcAiBulkCheckpoint === 'function') {
   };
 })();
 </script>
-<script src="app20261223a.js?v=20261223a"></script></body>
+</body>
 <script>
 /* 20261201c 写回根治：堵住「旧设备时间戳相同→跳过合并→整机覆盖云端」的真凶。
  * 20261201b 只改了 qcMergeAppealInto（合并时判分优先），但 qcMergeBeforeWrite 在
