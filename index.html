@@ -4190,6 +4190,10 @@ if (typeof window._qcAiBulkCheckpoint === 'function') {
   var gateReady = false;
   var IMMEDIATE_ADMIN = '李鲜';                     // 唯一即时同步账号（按云端 qc_users 的 role=admin 确认）
 
+  // 20261225: 页面加载即清除旧版残留的本机待传快照与标记，防止 mergePendingBack 把旧快照盖回云端最新数据。
+  // 因 isAdminUser() 已恒 true、新版不再产生 pending，清一次即永久干净，各端无需再手动清缓存/网站数据。
+  try { localStorage.removeItem(PENDING_KEY); localStorage.removeItem(SNAP_KEY); } catch (e) {}
+
   function isAdminUser() {
     // 20261223: 所有账号即时同步云端，取消「仅李鲜即时、其余攒本机9点传」闸门。
     // 根治不同浏览器各自存本机待传快照、互相盖回导致的数据不一致。
