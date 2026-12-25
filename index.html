@@ -5733,3 +5733,49 @@ window.qcEnsureDetailLoaded = function qcEnsureDetailLoaded(r, cb) {
   setInterval(watchdog, CHECK_MS);
 })();
 </script>
+<!-- ===== 20261225 管理员不分组看全部：以云端账号表 role=admin 为准，不被旧会话/组长身份降级 =====
+ * 根因：李鲜/尹玉婷云端 qc_users 均为 admin，但登录会话 qc_session_v1 若记成 leader，
+ *      qcAppealInScope 就按本组过滤（李鲜18/尹玉婷9），且账号表同步后不纠正 AUTH.role，
+ *      导致同一管理员在不同电脑看到 18 与 31 不一致。
+ * 修法：① 账号表同步后用权威 role 刷新本会话；② 申诉范围判定以账号表 admin 为准，一律看全部。
+ -->
+<script>
+(function () {
+  function syncAdminRole() {
+    try {
+      if (typeof AUTH === 'undefined' || !AUTH || typeof qcFindUser !== 'function') return;
+      var u = qcFindUser(AUTH.name);
+      if (!u || typeof qcRoleOfUser !== 'function') return;
+      var r = qcRoleOfUser(u);                 // 云端账号表权威角色
+      if (r && r !== AUTH.role) {
+        AUTH.role = r;
+        try { AUTH.group = qcLeaderGroup(u.name) || ''; } catch (e) {}
+        try { qcSessionWrite(AUTH); } catch (e) {}
+        try { qcApplyAuth(); } catch (e) {}
+        try { qcRefreshAppealBadges(); } catch (e) {}
+      }
+    } catch (e) {}
+  }
+  var origOnUsersSynced = window.qcOnUsersSynced;
+  if (typeof origOnUsersSynced === 'function') {
+    window.qcOnUsersSynced = function () {
+      var ret = origOnUsersSynced.apply(this, arguments);
+      syncAdminRole();
+      return ret;
+    };
+  }
+  var origInScope = window.qcAppealInScope;
+  if (typeof origInScope === 'function') {
+    window.qcAppealInScope = function (r) {
+      try {
+        if (typeof AUTH !== 'undefined' && AUTH && typeof qcFindUser === 'function') {
+          var u = qcFindUser(AUTH.name);
+          if (u && u.role === 'admin') return true;   // 账号表权威管理员：不分组，看全部申诉
+        }
+      } catch (e) {}
+      return origInScope.apply(this, arguments);
+    };
+  }
+  setTimeout(syncAdminRole, 4000);   // 账号表异步同步兜底
+})();
+</script>
