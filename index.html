@@ -5779,3 +5779,62 @@ window.qcEnsureDetailLoaded = function qcEnsureDetailLoaded(r, cb) {
   setTimeout(syncAdminRole, 4000);   // 账号表异步同步兜底
 })();
 </script>
+<!-- ===== 20261228 申诉附件/知识库文件打开修复：supabase-js v2 的 createSignedUrl 返回 { data: { signedUrl } } =====
+ * 根因：libs/supabase.js 为 v2，createSignedUrl 返回 { data: { signedUrl }, error }；
+ *      app20261210a.js 仍按 v1 读 res.signedUrl，永远取不到地址 → 抛「未获取到附件访问地址」。
+ * 修法：统一从 res.data.signedUrl 取签名地址，失败时透出 res.error 的真实原因；先同步开窗防浏览器拦截。
+ -->
+<script>
+(function () {
+  function pickSignedUrl(res) {
+    if (!res) return '';
+    if (res.data && res.data.signedUrl) return res.data.signedUrl;
+    if (res.data && res.data.signedURL) return res.data.signedURL;
+    return res.fullSignedURL || res.signedURL || res.signedUrl || res.url || '';
+  }
+  function pickError(res, fallback) {
+    var e = res && res.error;
+    if (!e) return fallback;
+    return String(e.message || e.details || e.error || (e.statusCode ? ('HTTP ' + e.statusCode) : fallback) || fallback);
+  }
+  function openInNewTab(getPath) {
+    var path = getPath();
+    if (!path || !cloudApp || !cloudApp.storage) { showToast('附件地址不可用', 'error'); return; }
+    var w = null;
+    try { w = window.open('', '_blank'); } catch (e) {}
+    cloudApp.storage.from('qc-appeals').createSignedUrl(path, 3600).then(function (res) {
+      var url = pickSignedUrl(res);
+      if (!url) throw new Error(pickError(res, '未获取到附件访问地址'));
+      if (w && !w.closed) { try { w.location.href = url; return; } catch (e) {} }
+      window.open(url, '_blank');
+    }).catch(function (err) {
+      try { if (w && !w.closed) w.close(); } catch (e) {}
+      showToast('附件打开失败：' + ((err && (err.message || err.details)) || '请稍后重试'), 'error');
+    });
+  }
+  window.openAppealAttachment = function (path, name) {
+    openInNewTab(function () { return path; });
+  };
+  window.openKnowledgeFile = function (item) {
+    if (!item) return;
+    if (item.sourceType === 'url') { if (item.url) window.open(item.url, '_blank'); else showToast('链接不可用', 'error'); return; }
+    if (item.sourceType !== 'file' || !item.fileCloudPath) { showToast('该知识没有可打开的文件', 'error'); return; }
+    openInNewTab(function () { return item.fileCloudPath; });
+  };
+  window.downloadKnowledgeFile = function (item) {
+    if (!item) return;
+    if (item.sourceType === 'url') { window.open(item.url, '_blank'); return; }
+    if (item.sourceType !== 'file' || !item.fileCloudPath) { showToast('该知识没有可下载的文件', 'error'); return; }
+    if (!cloudApp || !cloudApp.storage) { showToast('云端存储未初始化', 'error'); return; }
+    cloudApp.storage.from('qc-appeals').createSignedUrl(item.fileCloudPath, 3600).then(function (res) {
+      var url = pickSignedUrl(res);
+      if (!url) throw new Error(pickError(res, '未获取到下载地址'));
+      var a = document.createElement('a');
+      a.href = url; a.download = item.fileName || 'file';
+      document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    }).catch(function (err) {
+      showToast('下载失败：' + ((err && (err.message || err.details)) || '请稍后重试'), 'error');
+    });
+  };
+})();
+</script>
