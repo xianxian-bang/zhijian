@@ -2424,11 +2424,19 @@ function zcQueueImmediateCloudSave() {
   return p;
 }
 
-/* 【20261230b】审核后重型视图刷新防抖：明细表/看板重绘(~200ms) + 分享链接整包序列化(~140ms)
-   延后到空闲合并执行，避免每次点「同意/拒绝/下一条」都冻结主线程；关弹窗时立刻补刷一次。 */
+/* 【20261230b/d】审核/提交申诉后重型视图刷新防抖：明细表/看板重绘(~474ms) + 分享链接整包序列化(~234ms)
+   延后合并执行；弹窗打开期间背后的明细表/看板/URL快照用户根本看不见，直接挂起不刷，
+   避免滚动弹窗或连续提交时撞上主线程冻结，关弹窗时立刻补刷一次。 */
 var __qcHeavyTimer = null;
+var __qcHeavyPending = false;
+function qcAnyDetailModalOpen() {
+  var rm = document.getElementById('recordModal'), am = document.getElementById('appealModal');
+  return !!((rm && rm.classList.contains('show')) || (am && am.classList.contains('show')));
+}
 function qcFlushHeavyRefresh() {
   if (__qcHeavyTimer) { clearTimeout(__qcHeavyTimer); __qcHeavyTimer = null; }
+  if (qcAnyDetailModalOpen()) { __qcHeavyPending = true; return; }  // 弹窗开着：挂起，关弹窗补刷
+  __qcHeavyPending = false;
   try { zcAutoRefreshLocalViews(); } catch (e) {}
   try { saveDataToUrl(); } catch (e) {}
 }
@@ -2437,13 +2445,18 @@ function qcDeferHeavyRefresh() {
   __qcHeavyTimer = setTimeout(qcFlushHeavyRefresh, 350);
 }
 (function () {
-  var _origClose = window.closeRecordModal;
-  if (typeof _origClose === 'function') {
-    window.closeRecordModal = function () {
-      qcFlushHeavyRefresh();
-      return _origClose.apply(this, arguments);
-    };
+  function _wrapClose(name) {
+    var _orig = window[name];
+    if (typeof _orig === 'function') {
+      window[name] = function () {
+        var ret = _orig.apply(this, arguments);
+        if (__qcHeavyPending || __qcHeavyTimer) qcFlushHeavyRefresh();
+        return ret;
+      };
+    }
   }
+  _wrapClose('closeRecordModal');
+  _wrapClose('closeAppealModal');
 })();
 
 /* 完整重定义 decide：支持自定义理由 + 提交中提示 + 后台同步不关弹窗（20261230a） */
@@ -2491,6 +2504,101 @@ qcDetailAppealDecide = function(index, action, syncKb, customReason) {
   }).catch(function(err) {
     showToast((err && err.message) || '后台同步失败，本地审核结果已保留', 'error');
   });
+};
+
+/* 【20261230d】覆盖 saveAppeal：提交/复核申诉后重型重绘延后到关弹窗，点击不冻结；其余逻辑与主脚本逐字一致 */
+saveAppeal = function(index, action) {
+  var r = results[index];
+  if (!r) return;
+  normalizeResultAppeal(r);
+  if (action === 'submit' && r.appeal.status !== '无申诉') { showToast('该质检已提交过申诉，不能重复提交', 'error'); return; }
+  if (action !== 'submit') {
+    if (!requireAppealReviewer(r)) return;
+    if (r.appeal.status !== '待审核') { showToast('只有「待审核」状态可以复核打分', 'error'); return; }
+  }
+  var reason = String((document.getElementById(action === 'submit' ? 'appealReason' : 'appealReviewReason') || {}).value || '').trim();
+  if (!reason) { showToast(action === 'submit' ? '请填写申诉理由' : '请填写复核说明', 'error'); return; }
+  var filesEl = document.getElementById(action === 'submit' ? 'appealFiles' : 'appealReviewFiles');
+  var files = filesEl ? filesEl.files : [];
+  var selectedModules = action === 'submit' ? getCheckedValues('appealModuleList', 'appealModules') : getCheckedValues('appealReviewModuleList', 'appealReviewModules');
+  if (!selectedModules.length) { showToast('请至少选择一个模块', 'error'); return; }
+  // 【2026-11-23 业务规则①】申诉被拒：不达标邮件不允许改成达标分数——提前拦截，不再等保存后弹窗报错。
+  // 组长需把分数改回不达标，或改选「申诉通过」后重新打分（通过不限制分数，允许多项不达标/部分达标/全部达标）。
+  if (action === 'reject') {
+    var _rvBox = document.getElementById('appealReviewModuleList');
+    var _rvInputs = _rvBox ? _rvBox.querySelectorAll('.appeal-score-input') : [];
+    var _badDims = [];
+    for (var _vi = 0; _vi < _rvInputs.length; _vi++) {
+      var _dimV = _rvInputs[_vi].getAttribute('data-dim');
+      var _valV = Number(_rvInputs[_vi].value); if (isNaN(_valV)) _valV = 0;
+      var _gV = qcDimGradeForScore(_dimV, _valV);
+      if (_gV === '达标' || _gV === '优秀') _badDims.push(_dimV + '（' + _valV + ' 分 / ' + _gV + '）');
+    }
+    if (_badDims.length) {
+      showToast('申诉被拒时，分数应保持不达标：' + _badDims.join('、') + '。请把这些模块改回不达标分数，或选择「申诉通过」后重新打分', 'error');
+      return;
+    }
+  }
+  var scoreMap = action === 'submit' ? {} : qcAppealCollectScores();
+  var beforeTotal = Number(r.totalScore);
+  if (isNaN(beforeTotal)) beforeTotal = 0;
+  var submitButton = document.getElementById(action === 'submit' ? 'appealSubmitButton' : (action === 'approve' ? 'appealApproveButton' : 'appealRejectButton'));
+  if (submitButton) submitButton.disabled = true;
+  uploadAppealFiles(index, files).then(function(newFiles) {
+    if (action === 'submit') {
+      r.appeal.status = '待审核'; r.appeal.reason = reason; r.appeal.submittedAt = new Date().toISOString();
+      r.appeal.reviewReason = ''; r.appeal.reviewer = ''; r.appeal.reviewedAt = '';
+      r.appeal.modules = selectedModules; r.appeal.moduleDecisions = {}; r.appeal.moduleReviewReasons = {}; r.appeal.moduleScores = {};
+    } else {
+      var rv = qcGetReviewer();
+      r.appeal.reviewer = rv ? (rv.name + '（' + rv.group + '组长）') : '管理员';
+      r.appeal.reviewedAt = new Date().toISOString();
+      r.appeal.reviewReason = reason;
+      r.appeal.modules = r.appeal.modules.length ? r.appeal.modules : selectedModules;
+      r.appeal.moduleScores = r.appeal.moduleScores || {};
+      for (var si = 0; si < selectedModules.length; si++) {
+        var dim = selectedModules[si];
+        var orig = Number(r.scores && r.scores[dim]);
+        if (isNaN(orig)) orig = 0;
+        var val = Number(scoreMap[dim]);
+        if (isNaN(val)) val = orig;
+        if (action === 'approve') {
+          r.appeal.moduleScores[dim] = Math.round(val);
+          // 【20261202h】同意即通过：不再用「分数是否变化」判定维度，避免组长复核填同分时误判被拒
+          r.appeal.moduleDecisions[dim] = '通过';
+        } else {
+          r.appeal.moduleDecisions[dim] = '被拒';
+        }
+        r.appeal.moduleReviewReasons[dim] = reason;
+      }
+      updateAppealStatusFromModules(r);
+      applyAppealApprovedGrade(r);
+      // 【20261202h/i】同意申诉：清除 AI 判分结论 + 被改判维度旧理由
+      if (action === 'approve') qcClearAiConclusionForAppeal(r, getAppealApprovedModules(r));
+      // 以「重算后总分是否变化」作为申诉通过/被拒的最终依据
+      // 【20261202f】同 qcDetailAppealDecide：按动作判定，避免二次审核误判；拒绝不改分。
+      r.appeal.status = (action === 'approve') ? '申诉通过' : '申诉被拒';
+      if (action === 'approve' && document.getElementById('appealAddToKnowledge') && document.getElementById('appealAddToKnowledge').checked && (r.appeal.status === '申诉通过' || r.appeal.status === '部分通过')) addAppealReferenceKnowledge(r);
+    }
+    r.appeal.attachments = (r.appeal.attachments || []).concat(newFiles);
+    /* 【20261230d】性能：提交/复核申诉时弹窗仍开着，背后明细表/看板/分享链接快照看不见，
+       同步全表重绘(~270ms)+看板(~205ms)+URL序列化(~234ms) 合计约 700ms 会冻结点击与滚动。
+       改为：即时刷新申诉角标（结果不丢），重型重绘走 qcDeferHeavyRefresh() 挂起到关弹窗补刷；
+       审计日志与即时云同步仍照常，多设备一致，判分口径不变。 */
+    try { qcRefreshAppealBadges(); } catch (e) {}
+    closeAppealModal();
+    try { qcDeferHeavyRefresh(); } catch (e) {}
+    // 追加式审计日志：这次申诉/审核动作独立写入云端，永不覆盖，供任何设备事后恢复
+    try { qcAuditAppend(r, action); } catch (e) {}
+    // 【20261202f】申诉/审核即时写云端（绕过 9 点批量闸门），让所有设备立刻看到一致状态
+    return (typeof zcImmediateCloudSave === 'function' ? zcImmediateCloudSave() : cloudSaveState());
+  }).then(function() {
+    if (action === 'submit') { showToast('申诉已提交，状态为待审核', 'success'); return; }
+    if (action === 'reject') { showToast('已按原分驳回申诉，总分保持不变', 'success'); return; }
+    showToast('复核分数已生效：总分 ' + beforeTotal + ' → ' + r.totalScore + '（' + r.grade + '），看板已同步', 'success');
+  }).catch(function(err) {
+    showToast((err && err.message) || '申诉保存失败，请重试', 'error');
+  }).finally(function() { if (submitButton) submitButton.disabled = false; });
 };
 
 /* ---------- 3) 管理员编辑维度等级 / 综合判定结论 ---------- */
