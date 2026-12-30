@@ -6,9 +6,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>邮件质检看板</title>
-<script src="libs/xlsx.full.min.js" onerror="window._XLSX_FAIL=true"></script>
-<script src="libs/chart.umd.min.js" onerror="window._CHART_FAIL=true"></script>
-<script src="libs/chartjs-plugin-datalabels.min.js" onerror="window._DATALABELS_FAIL=true"></script>
+<!-- 20261229a) xlsx / chart / datalabels 改为按需懒加载（见 app20261229a.js），首屏省约 1.1MB -->
 <script src="libs/lz-string.min.js" onerror="window._LZ_FAIL=true"></script>
 <script src="libs/supabase.js?v=20261127a"></script>
 <script src="libs/supabase-config.js?v=20261127a"></script>
@@ -1011,7 +1009,7 @@ body:not(.admin-mode) #knowledgeLibraryWrap td:last-child { display: none !impor
     <div class="filter-bar">
       <div class="filter-line">
         <div class="fblock">
-          <div class="filter-item"><label>组别：</label><select id="detailFilterGroup" onchange="onDetailFilterChange()"><option value="">全部</option></select></div>
+          <div class="filter-item"><label>组别：</label><select id="detailFilterGroup" style="display:none;"><option value="">全部</option></select><span class="msel" id="msel_group"></span></div>
           <div class="filter-item"><label>账号：</label><select id="detailFilterAccount" style="display:none;"><option value="">全部</option></select><span class="msel" id="msel_account"></span></div>
           <div class="filter-item"><label>客服：</label><select id="detailFilterAgent" style="display:none;"><option value="">全部</option></select><span class="msel" id="msel_agent"></span></div>
         </div>
@@ -1020,9 +1018,10 @@ body:not(.admin-mode) #knowledgeLibraryWrap td:last-child { display: none !impor
           <div class="filter-item"><label>等级：</label><select id="detailFilterGrade" style="display:none;"><option value="">全部</option><option value="优秀">优秀</option><option value="达标">达标</option><option value="不达标">不达标</option><option value="无法质检">无法质检</option><option value="待AI判分">待AI判分</option></select><span class="msel" id="msel_grade"></span></div>
           <!-- 20261130ab) 「是否考核」筛选栏已删除：非考核单数据已从 results/rawData/云端永久清除，无需再筛 -->
           <div class="filter-item" style="display:none;"><label>维度：</label><select id="detailFilterDim" onchange="renderDetailTable()"><option value="">全部</option></select></div>
-          <div class="filter-item"><label>申诉状态：</label><select id="detailFilterAppeal" onchange="renderDetailTable()"><option value="">全部</option><option value="无申诉">无申诉</option><option value="待审核">待审核</option><option value="部分通过">部分通过</option><option value="申诉通过">申诉通过</option><option value="申诉被拒">申诉被拒</option></select></div>
+          <div class="filter-item"><label>申诉状态：</label><select id="detailFilterAppeal" style="display:none;"><option value="">全部</option><option value="无申诉">无申诉</option><option value="待审核">待审核</option><option value="部分通过">部分通过</option><option value="申诉通过">申诉通过</option><option value="申诉被拒">申诉被拒</option></select><span class="msel" id="msel_appeal"></span></div>
           <div class="filter-item"><label>日期：</label><select id="detailFilterDate" style="display:none;"><option value="">全部日期</option></select><span class="msel" id="msel_date"></span></div>
-          <div class="filter-item"><label>机器人回邮：</label><select id="detailFilterRobot" onchange="renderDetailTable()"><option value="">全部</option><option value="yes">含 robot 回邮</option><option value="no">不含 robot 回邮</option></select></div>
+          <div class="filter-item"><label>机器人回邮：</label><select id="detailFilterRobot" style="display:none;"><option value="">全部</option><option value="yes">含 robot 回邮</option><option value="no">不含 robot 回邮</option></select><span class="msel" id="msel_robot"></span></div>
+          <div class="filter-item"><label>AZ/中差评：</label><select id="detailFilterBizFlag" onchange="renderDetailTable()"><option value="">全部</option><option value="has">有标识</option><option value="none">无标识</option></select></div>
           <!-- 20261130z) 批量粘贴挪回筛选块内，紧跟机器人回邮（浮层仍挂 body 顶层，不受 overflow 裁切） -->
           <button type="button" class="btn btn-outline btn-sm zc-bulk-toggle" id="zcBulkToggle" onclick="zcToggleBulkPanel(event)" title="批量粘贴单号 / 账号筛选">批量粘贴</button>
         </div>
@@ -1760,7 +1759,7 @@ table.qc-basic-info-table td { padding:2px 10px !important; line-height:1.2 !imp
 .qc-export-opt:hover { background:var(--gray-50); }
 .qc-export-opt input { margin-top:3px; }
 </style>
-<script src="app20261210a.js?v=20261210a"></script><script src="app20261217a.js?v=20261217a"></script>
+<script src="app20261210a.js?v=20261210a"></script><script src="app20261217a.js?v=20261217a"></script><script src="app20261229a.js?v=20261229a"></script>
 <script>
 /* ===== 20261127 UI 增量覆盖（小文件，避免大文件网页提交失败） =====
  * 在主 app20261117h.js 之后加载，覆盖本轮改动的函数。
