@@ -1027,7 +1027,7 @@ body:not(.admin-mode) #knowledgeLibraryWrap td:last-child { display: none !impor
         </div>
         </div>
       <!-- 申诉状态三色角标（筛选栏独立项：清空 与 导出CSV 之间；无范围标签、三项居中） -->
-      <div class="appeal-badge-bar" id="appealBadgeBar" style="display:none;"><div class="ab-chip ab-pending" id="abPending" onclick="qcOpenAppealInbox('pending')" title="待审核：待处理的申诉"><span class="ab-dot"></span><span>待审核</span><span class="ab-num" id="abNumPending">0</span></div><div class="ab-chip ab-passed" id="abPassed" onclick="qcOpenAppealInbox('passed')" title="申诉通过：点击查看结果，看过数字即清除"><span class="ab-dot"></span><span>申诉通过</span><span class="ab-num" id="abNumPassed">0</span></div><div class="ab-chip ab-rejected" id="abRejected" onclick="qcOpenAppealInbox('rejected')" title="申诉被拒：点击查看结果"><span class="ab-dot"></span><span>申诉被拒</span><span class="ab-num" id="abNumRejected">0</span></div></div>
+      <div class="appeal-badge-bar" id="appealBadgeBar" style="display:none;"><div class="ab-chip ab-pending" id="abPending" onclick="qcOpenAppealInbox('pending')" title="待审核：待处理的申诉"><span class="ab-dot"></span><span>待审核</span><span class="ab-num" id="abNumPending">0</span></div><div class="ab-chip ab-passed" id="abPassed" onclick="qcOpenAppealInbox('passed')" title="申诉通过：点击查看结果"><span class="ab-dot"></span><span>申诉通过</span><span class="ab-num" id="abNumPassed">0</span></div><div class="ab-chip ab-rejected" id="abRejected" onclick="qcOpenAppealInbox('rejected')" title="申诉被拒：点击查看结果"><span class="ab-dot"></span><span>申诉被拒</span><span class="ab-num" id="abNumRejected">0</span></div></div>
       <!-- 20261130al) 重置/刷新按钮放回搜索栏行尾常驻区（在 filter-line 滚动区外，窄屏不会被挤出看不见） -->
       <div class="filter-ops" id="detailFilterOps">
         <button type="button" class="btn btn-outline btn-sm" onclick="resetAllDetailFilters()" title="清空质检明细页全部筛选条件，表格恢复未筛选原始全部数据">重置</button>
@@ -6175,5 +6175,74 @@ window.qcEnsureDetailLoaded = function qcEnsureDetailLoaded(r, cb) {
     return c;
   };
   try { if (typeof qcRefreshAppealBadges === 'function') qcRefreshAppealBadges(); } catch (e) {}
+})();
+</script>
+
+<!-- ===== 20261230h 三项角标全部累计 + 连续审核/提交自动限流合并 =====
+ * 用户诉求①：「申诉通过、待审核也是累计的，不是未读的」→ 三项角标统一按状态累计总数，
+ *   不受已读清除影响；提交中期间该条暂不计入任何桶（成功后再变最终态，与 20261230f 一致）。
+ * 用户诉求②：「太快就自动限流，先放到提交中，然后慢慢或者一次性全部提交」→
+ *   云写加最小间隔节流(GAP=4s)：短时间内的连续审核/提交合并成一次整包写，期间保持「提交中…」，
+ *   一次提交全部变更；偶发 statement timeout(57014) 自动重试 2 次，减少红字报错与出口流量。
+ * 口径（界面不显示）：不改判分、不改申诉状态、审计 qcAuditAppend 仍每条独立写、不增云端请求总量（反而更少）。
+ -->
+<script>
+(function () {
+  // ① 三项角标统一累计
+  window.qcAppealCounts = function () {
+    var c = { pending: 0, passed: 0, rejected: 0 };
+    if (typeof AUTH === 'undefined' || !AUTH || typeof results === 'undefined' || !results) return c;
+    for (var i = 0; i < results.length; i++) {
+      var r = results[i];
+      if (!r || (typeof qcAppealInScope === 'function' && !qcAppealInScope(r))) continue;
+      var st = (typeof qcAppealStatus === 'function') ? qcAppealStatus(r)
+             : ((r.appeal && r.appeal.status) || '无申诉');
+      var b = (typeof qcAppealBucket === 'function') ? qcAppealBucket(st) : '';
+      if (b) c[b]++;
+    }
+    return c;
+  };
+  try { if (typeof qcRefreshAppealBadges === 'function') qcRefreshAppealBadges(); } catch (e) {}
+
+  // ② 云写限流合并：最短间隔 4s，期间多次审核/提交合并成一次整包写 + 超时自动重试
+  var __origImmediate = window.zcImmediateCloudSave;
+  var GAP = 4000, RETRIES = 2;
+  var __waiters = [], __timer = null, __lastWriteAt = 0, __chain = Promise.resolve();
+  function __writeWithRetry(tries) {
+    var p = __origImmediate ? __origImmediate.apply(window, arguments)
+          : (typeof cloudSaveState === 'function' ? cloudSaveState() : Promise.resolve());
+    return Promise.resolve(p).catch(function (e) {
+      var msg = String((e && (e.message || e.details || e.hint)) || '');
+      if (tries > 0 && /timeout|57014|canceling statement/i.test(msg)) {
+        return new Promise(function (r) { setTimeout(r, 1000); })
+          .then(function () { return __writeWithRetry(tries - 1); });
+      }
+      throw e;
+    });
+  }
+  function __flush() {
+    __timer = null;
+    __chain = __chain.catch(function () {}).then(function () {
+      var ws = __waiters; __waiters = [];
+      if (!ws.length) return;
+      __lastWriteAt = Date.now();
+      return __writeWithRetry(RETRIES).then(
+        function (v) { ws.forEach(function (w) { w.resolve(v); }); },
+        function (e) { ws.forEach(function (w) { w.reject(e); }); }
+      );
+    });
+    return __chain;
+  }
+  function __enqueue() {
+    return new Promise(function (resolve, reject) {
+      __waiters.push({ resolve: resolve, reject: reject });
+      if (!__timer) {
+        var wait = Math.max(0, GAP - (Date.now() - __lastWriteAt));
+        __timer = setTimeout(__flush, wait);
+      }
+    });
+  }
+  window.zcImmediateCloudSave = __enqueue;
+  window.zcQueueImmediateCloudSave = __enqueue;
 })();
 </script>
