@@ -2544,7 +2544,7 @@ saveAppeal = function(index, action) {
   if (isNaN(beforeTotal)) beforeTotal = 0;
   var submitButton = document.getElementById(action === 'submit' ? 'appealSubmitButton' : (action === 'approve' ? 'appealApproveButton' : 'appealRejectButton'));
   if (submitButton) submitButton.disabled = true;
-  uploadAppealFiles(index, files).then(function(newFiles) {
+  return uploadAppealFiles(index, files).then(function(newFiles) {
     if (action === 'submit') {
       r.appeal.status = '待审核'; r.appeal.reason = reason; r.appeal.submittedAt = new Date().toISOString();
       r.appeal.reviewReason = ''; r.appeal.reviewer = ''; r.appeal.reviewedAt = '';
@@ -6059,5 +6059,94 @@ window.qcEnsureDetailLoaded = function qcEnsureDetailLoaded(r, cb) {
       showToast('下载失败：' + ((err && (err.message || err.details)) || '请稍后重试'), 'error');
     });
   };
+})();
+</script>
+
+
+<!-- ===== 20261230f 等待期显示「提交中…」，后台成功后再显示最终状态 + 防重复 =====
+ * 用户诉求：已提交/已审核、只是等后台任务处理时，状态先显示「提交中」，
+ *   等成功后再变成最终状态；避免「看不见变化又反复点、二次处理」。
+ * 做法：点击瞬间给该单上内存锁 r._qcPending（不改真实 r.appeal.status 口径），
+ *   在状态读取层(getAppealStatus/appealStatusClass/qcDetailAppealRender)统一呈现「提交中…」，
+ *   并即时定点刷该行；后台云写成功/失败后清锁，再刷成真实最终状态 + 刷角标。
+ *   期间再次点击直接拦截，杜绝二次提交/二次审核。纯显示层 + 内存锁，
+ *   不改判分口径、不增云端请求 / 出口流量。
+ -->
+<script>
+(function () {
+  var __locks = Object.create(null);
+  function rkey(r) { return [r && r.account || '', r && r.agent || '', r && r.order || ''].join('||'); }
+  function isPending(r) { return !!(r && r._qcPending); }
+  function pendingBadge() { return '<span class="appeal-badge appeal-pending">提交中…</span>'; }
+
+  // 状态读取层：等待期一律返回「提交中…」，任何重绘都不会提前露出最终态
+  var __origGetStatus = window.getAppealStatus;
+  if (typeof __origGetStatus === 'function') {
+    window.getAppealStatus = function (r) { return isPending(r) ? '提交中…' : __origGetStatus.apply(this, arguments); };
+  }
+  var __origCls = window.appealStatusClass;
+  if (typeof __origCls === 'function') {
+    window.appealStatusClass = function (st) { return st === '提交中…' ? 'appeal-pending' : __origCls.apply(this, arguments); };
+  }
+  // 弹窗内「状态：」徽章：等待期显示「提交中…」
+  var __origRender = window.qcDetailAppealRender;
+  if (typeof __origRender === 'function') {
+    window.qcDetailAppealRender = function (index) {
+      var ret = __origRender.apply(this, arguments);
+      var r = results[index];
+      var panel = document.getElementById('detailAppealPanel');
+      if (isPending(r) && panel) {
+        var st = (r.appeal && r.appeal.status) || '无申诉';
+        panel.innerHTML = panel.innerHTML.split(appealStatusBadge(st)).join(pendingBadge());
+      }
+      return ret;
+    };
+  }
+  function setCell(index) {
+    var tbl = document.getElementById('detailTable');
+    if (!tbl || index == null) return;
+    var cds = tbl.querySelectorAll('tbody tr td .clickable[onclick]');
+    for (var i = 0; i < cds.length; i++) {
+      if (cds[i].getAttribute('onclick') === 'showDetail(' + index + ')') {
+        var prev = cds[i].parentNode && cds[i].parentNode.previousElementSibling;
+        if (prev) prev.innerHTML = (function () {
+          var st = getAppealStatus(results[index]);
+          return '<span class="appeal-badge ' + appealStatusClass(st) + '">' + escHtml(st) + '</span>';
+        })();
+        return;
+      }
+    }
+  }
+  function withPending(name) {
+    var orig = window[name];
+    if (typeof orig !== 'function') return;
+    window[name] = function (index) {
+      var r = results[index];
+      if (!r) return orig.apply(this, arguments);
+      var k = rkey(r);
+      if (isPending(r) || __locks[k]) { try { showToast('正在提交中，请稍候…', 'info'); } catch (e) {} return; }
+      __locks[k] = true;
+      r._qcPending = true;
+      try { setCell(index); } catch (e) {}
+      try { if (window.__zcCurrentDetailIndex === index) qcDetailAppealRender(index); } catch (e) {}
+      var done = function () {
+        delete __locks[k];
+        r._qcPending = false;
+        try { setCell(index); } catch (e) {}
+        try { if (window.__zcCurrentDetailIndex === index) qcDetailAppealRender(index); } catch (e) {}
+        try { qcRefreshAppealBadges(); } catch (e) {}
+      };
+      var ret;
+      try { ret = orig.apply(this, arguments); }
+      catch (e) { done(); throw e; }
+      if (ret && typeof ret.then === 'function') {
+        return ret.then(function (v) { done(); return v; }, function (e) { done(); throw e; });
+      }
+      done();
+      return ret;
+    };
+  }
+  withPending('saveAppeal');
+  withPending('qcDetailAppealDecide');
 })();
 </script>
