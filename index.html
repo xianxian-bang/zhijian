@@ -2424,6 +2424,28 @@ function zcQueueImmediateCloudSave() {
   return p;
 }
 
+/* 【20261230b】审核后重型视图刷新防抖：明细表/看板重绘(~200ms) + 分享链接整包序列化(~140ms)
+   延后到空闲合并执行，避免每次点「同意/拒绝/下一条」都冻结主线程；关弹窗时立刻补刷一次。 */
+var __qcHeavyTimer = null;
+function qcFlushHeavyRefresh() {
+  if (__qcHeavyTimer) { clearTimeout(__qcHeavyTimer); __qcHeavyTimer = null; }
+  try { zcAutoRefreshLocalViews(); } catch (e) {}
+  try { saveDataToUrl(); } catch (e) {}
+}
+function qcDeferHeavyRefresh() {
+  if (__qcHeavyTimer) clearTimeout(__qcHeavyTimer);
+  __qcHeavyTimer = setTimeout(qcFlushHeavyRefresh, 350);
+}
+(function () {
+  var _origClose = window.closeRecordModal;
+  if (typeof _origClose === 'function') {
+    window.closeRecordModal = function () {
+      qcFlushHeavyRefresh();
+      return _origClose.apply(this, arguments);
+    };
+  }
+})();
+
 /* 完整重定义 decide：支持自定义理由 + 提交中提示 + 后台同步不关弹窗（20261230a） */
 qcDetailAppealDecide = function(index, action, syncKb, customReason) {
   if (!AUTH || AUTH.role !== 'admin') { showToast('只有管理员可以同意或拒绝申诉', 'error'); return; }
@@ -2451,13 +2473,18 @@ qcDetailAppealDecide = function(index, action, syncKb, customReason) {
   if (action === 'approve' && syncKb && (r.appeal.status === '申诉通过' || r.appeal.status === '部分通过')) {
     try { addAppealReferenceKnowledge(r); } catch (e) {}
   }
-  zcAutoRefreshLocalViews();
-  saveDataToUrl();
+  /* 【20261230b】性能：审核时详情弹窗仍开着，背后的明细表/看板/URL快照用户看不到，
+     全表重绘约 200ms + 21MB 序列化约 140ms 会阻塞「同意/拒绝」点击响应。
+     改为延后到下一个空闲时机执行（关弹窗或 300ms 后），点击当场只做轻量更新：
+     申诉面板、申诉角标、审计日志都即时同步，保证结果不丢、多设备一致。 */
   try { qcAuditAppend(r, action); } catch (e) {}
+  try { qcRefreshAppealBadges(); } catch (e) {}
   /* 【20261230a】后台运行：审核后不关闭详情弹窗，本地立即刷新申诉面板，
      用户可直接点弹窗底部「上一条 / 下一条」连续审核；云端串行即时同步，不阻塞翻页。
      口径（只写注释，界面不显示）：结果即时写云端保证多设备一致，成功/失败都只提示、不关弹窗。 */
   try { qcDetailAppealRender(index); } catch (e) {}
+  // 延后重绘背后的明细表/看板与分享链接快照；连续审核时合并成一次，避免每条都冻结主线程
+  try { qcDeferHeavyRefresh(); } catch (e) {}
   showToast('审核结果已生效，正在后台同步…', 'info');
   return zcQueueImmediateCloudSave().then(function() {
     showToast(action === 'approve' ? ('已同意申诉：总分 ' + beforeTotal + ' → ' + r.totalScore + '（' + r.grade + '）') : ('已拒绝申诉：' + reason), 'success');
