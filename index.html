@@ -6184,6 +6184,8 @@ window.qcEnsureDetailLoaded = function qcEnsureDetailLoaded(r, cb) {
  * 用户诉求②：「太快就自动限流，先放到提交中，然后慢慢或者一次性全部提交」→
  *   云写加最小间隔节流(GAP=4s)：短时间内的连续审核/提交合并成一次整包写，期间保持「提交中…」，
  *   一次提交全部变更；偶发 statement timeout(57014) 自动重试 2 次，减少红字报错与出口流量。
+ *   20261230i 补：管理员点「确认保存并应用结论」走 zcQueueCloudWrite()，原未纳入限流合并与重试，
+ *   整包写撞 57014 会直接弹红字导致 AI 应用失败；一并接入同一合并器。
  * 口径（界面不显示）：不改判分、不改申诉状态、审计 qcAuditAppend 仍每条独立写、不增云端请求总量（反而更少）。
  -->
 <script>
@@ -6244,5 +6246,6 @@ window.qcEnsureDetailLoaded = function qcEnsureDetailLoaded(r, cb) {
   }
   window.zcImmediateCloudSave = __enqueue;
   window.zcQueueImmediateCloudSave = __enqueue;
+  window.zcQueueCloudWrite = __enqueue;
 })();
 </script>
