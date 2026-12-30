@@ -5234,6 +5234,76 @@ if (typeof window._qcAiBulkCheckpoint === 'function') {
   };
 })();
 </script>
+<!-- ===== 20261230e 打字 / 提交申诉不卡：交互期间挂起本地重型序列化，空闲合并补做 =====
+ * 根因（5654 条 / 20MB 实测，CDP 长任务 + CPU 采样证实）：
+ *   打字或提交申诉时，后台 qcSnapSave（每日本机快照：qcSnapBuildJson 129ms + 压缩写盘合计 ~324ms）
+ *   与 saveDataToUrl（微任务里 JSON.stringify 全量 20MB ~156ms）抢占主线程，产生 100~324ms 长任务，
+ *   表现为「打字反应慢 / 掉字」「提交申诉后卡」；关弹窗时 qcFlushHeavyRefresh 同步全表重绘 ~424ms
+ *   也会冻结点击与滚动。
+ * 修法：① 弹窗打开或焦点在输入框时挂起 qcSnapSave / saveDataToUrl / 全表重绘，空闲后合并补做一次；
+ *   ② qcFlushHeavyRefresh 让出当前交互帧并入空闲队列，点击与打字全程不冻结。
+ * 口径（界面不显示）：只改本地重型任务的「执行时机」，不改判分 / 申诉状态 / 云端写入次数；
+ *   每日本机快照仍一天一次、URL 分享快照仍取最后一次、云写仍即时且按内容去重 → 不增加出口流量。
+ -->
+<script>
+(function () {
+  var __lastKeyAt = 0;
+  try {
+    document.addEventListener('keydown', function () { __lastKeyAt = Date.now(); }, true);
+    document.addEventListener('input', function () { __lastKeyAt = Date.now(); }, true);
+  } catch (e) {}
+  function qcTypingActive() {
+    var a = document.activeElement;
+    if (a && (a.tagName === 'TEXTAREA' || a.tagName === 'INPUT' || a.isContentEditable)) return true;
+    // 弹窗关闭后焦点会回 body，用真实按键时间兜底，避免打字被空闲刷新撞上
+    return (Date.now() - __lastKeyAt) < 600;
+  }
+  function qcInteractBusy() {
+    try { if (typeof qcAnyDetailModalOpen === 'function' && qcAnyDetailModalOpen()) return true; } catch (e) {}
+    return qcTypingActive();
+  }
+  var __origSnapSave = window.qcSnapSave;
+  var __origSaveUrl = window.saveDataToUrl;
+  var __snapPending = false, __urlPending = false, __heavyPending = false, __idleTimer = null;
+  if (typeof __origSnapSave === 'function') {
+    window.qcSnapSave = function (force) {
+      if (!force && qcInteractBusy()) { __snapPending = true; return Promise.resolve('deferred'); }
+      __snapPending = false;
+      return __origSnapSave.apply(this, arguments);
+    };
+  }
+  if (typeof __origSaveUrl === 'function') {
+    window.saveDataToUrl = function () {
+      if (qcInteractBusy()) { __urlPending = true; return; }
+      __urlPending = false;
+      return __origSaveUrl.apply(this, arguments);
+    };
+  }
+  function qcFlushIdle() {
+    __idleTimer = null;
+    if (qcInteractBusy()) { qcScheduleIdle(); return; }
+    if (__heavyPending) { __heavyPending = false; try { zcAutoRefreshLocalViews(); } catch (e) {} }
+    if (__urlPending) { __urlPending = false; try { __origSaveUrl(); } catch (e) {} }
+    if (__snapPending) { __snapPending = false; try { __origSnapSave(false); } catch (e) {} }
+  }
+  function qcScheduleIdle() {
+    if (!__idleTimer) __idleTimer = setTimeout(qcFlushIdle, 400);
+  }
+  // 焦点离开输入框 / 弹窗关闭后，调度空闲补做一次（多次触发合并为一次，不增次数与流量）
+  document.addEventListener('focusout', function () { setTimeout(qcScheduleIdle, 0); }, true);
+  // 重型刷新并入空闲队列：关弹窗 / 提交点击先完成，交互期间的全表重绘也推迟到空闲，
+  // 避免提交后立刻打字 / 点下一条时撞上 ~418ms 重绘。
+  if (typeof qcFlushHeavyRefresh === 'function') {
+    qcFlushHeavyRefresh = function () {
+      if (__qcHeavyTimer) { clearTimeout(__qcHeavyTimer); __qcHeavyTimer = null; }
+      if (typeof qcAnyDetailModalOpen === 'function' && qcAnyDetailModalOpen()) { __qcHeavyPending = true; return; }
+      __qcHeavyPending = false;
+      __heavyPending = true;
+      qcScheduleIdle();
+    };
+  }
+})();
+</script>
 </html>
 <script>
 /* 20261201e: pending-AI rows hidden as non-assessed because reply text was not uploaded with the new batch. Let pending rows pass so detail table shows them and AI can grade. No data change, no fake pct. */
