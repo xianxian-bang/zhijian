@@ -6,7 +6,9 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>邮件质检看板</title>
-<!-- 20261229a) xlsx / chart / datalabels 改为按需懒加载（见 app20261229a.js），首屏省约 1.1MB -->
+<script src="libs/xlsx.full.min.js" onerror="window._XLSX_FAIL=true"></script>
+<script src="libs/chart.umd.min.js" onerror="window._CHART_FAIL=true"></script>
+<script src="libs/chartjs-plugin-datalabels.min.js" onerror="window._DATALABELS_FAIL=true"></script>
 <script src="libs/lz-string.min.js" onerror="window._LZ_FAIL=true"></script>
 <script src="libs/supabase.js?v=20261127a"></script>
 <script src="libs/supabase-config.js?v=20261127a"></script>
@@ -889,7 +891,7 @@ body:not(.admin-mode) #knowledgeLibraryWrap td:last-child { display: none !impor
     <div class="ai-list" id="appealInboxList"></div>
     <div class="ai-foot-note">
       <b>待审核（红）</b>：实时待处理数量，审核后自动减少；组长看本组、客服看本人、管理员看全部。<br>
-      <b>申诉通过（绿）/ 申诉被拒（黄）</b>：点击对应分类可查看结果列表。<br>
+      <b>申诉通过（绿）/ 申诉被拒（黄）</b>：结果通知，只统计尚未查看的结果；打开对应分类即视为已读，彩色数字随之清除。<br>
       <b>刷新规则</b>：申诉提交、审核结果会即时同步到云端，其它设备<strong>刷新页面</strong>即可看到最新状态。<br>
       统计范围按登录账号 + 客服组织架构自动确定，每条记录可点「查看详情」跳转到该单申诉。
     </div>
@@ -1009,7 +1011,7 @@ body:not(.admin-mode) #knowledgeLibraryWrap td:last-child { display: none !impor
     <div class="filter-bar">
       <div class="filter-line">
         <div class="fblock">
-          <div class="filter-item"><label>组别：</label><select id="detailFilterGroup" style="display:none;"><option value="">全部</option></select><span class="msel" id="msel_group"></span></div>
+          <div class="filter-item"><label>组别：</label><select id="detailFilterGroup" onchange="onDetailFilterChange()"><option value="">全部</option></select></div>
           <div class="filter-item"><label>账号：</label><select id="detailFilterAccount" style="display:none;"><option value="">全部</option></select><span class="msel" id="msel_account"></span></div>
           <div class="filter-item"><label>客服：</label><select id="detailFilterAgent" style="display:none;"><option value="">全部</option></select><span class="msel" id="msel_agent"></span></div>
         </div>
@@ -1018,16 +1020,15 @@ body:not(.admin-mode) #knowledgeLibraryWrap td:last-child { display: none !impor
           <div class="filter-item"><label>等级：</label><select id="detailFilterGrade" style="display:none;"><option value="">全部</option><option value="优秀">优秀</option><option value="达标">达标</option><option value="不达标">不达标</option><option value="无法质检">无法质检</option><option value="待AI判分">待AI判分</option></select><span class="msel" id="msel_grade"></span></div>
           <!-- 20261130ab) 「是否考核」筛选栏已删除：非考核单数据已从 results/rawData/云端永久清除，无需再筛 -->
           <div class="filter-item" style="display:none;"><label>维度：</label><select id="detailFilterDim" onchange="renderDetailTable()"><option value="">全部</option></select></div>
-          <div class="filter-item"><label>申诉状态：</label><select id="detailFilterAppeal" style="display:none;"><option value="">全部</option><option value="无申诉">无申诉</option><option value="待审核">待审核</option><option value="部分通过">部分通过</option><option value="申诉通过">申诉通过</option><option value="申诉被拒">申诉被拒</option></select><span class="msel" id="msel_appeal"></span></div>
+          <div class="filter-item"><label>申诉状态：</label><select id="detailFilterAppeal" onchange="renderDetailTable()"><option value="">全部</option><option value="无申诉">无申诉</option><option value="待审核">待审核</option><option value="部分通过">部分通过</option><option value="申诉通过">申诉通过</option><option value="申诉被拒">申诉被拒</option></select></div>
           <div class="filter-item"><label>日期：</label><select id="detailFilterDate" style="display:none;"><option value="">全部日期</option></select><span class="msel" id="msel_date"></span></div>
-          <div class="filter-item"><label>机器人回邮：</label><select id="detailFilterRobot" style="display:none;"><option value="">全部</option><option value="yes">含 robot 回邮</option><option value="no">不含 robot 回邮</option></select><span class="msel" id="msel_robot"></span></div>
-          <div class="filter-item"><label>AZ/中差评：</label><select id="detailFilterBizFlag" onchange="renderDetailTable()"><option value="">全部</option><option value="has">有标识</option><option value="none">无标识</option></select></div>
+          <div class="filter-item"><label>机器人回邮：</label><select id="detailFilterRobot" onchange="renderDetailTable()"><option value="">全部</option><option value="yes">含 robot 回邮</option><option value="no">不含 robot 回邮</option></select></div>
           <!-- 20261130z) 批量粘贴挪回筛选块内，紧跟机器人回邮（浮层仍挂 body 顶层，不受 overflow 裁切） -->
           <button type="button" class="btn btn-outline btn-sm zc-bulk-toggle" id="zcBulkToggle" onclick="zcToggleBulkPanel(event)" title="批量粘贴单号 / 账号筛选">批量粘贴</button>
         </div>
         </div>
       <!-- 申诉状态三色角标（筛选栏独立项：清空 与 导出CSV 之间；无范围标签、三项居中） -->
-      <div class="appeal-badge-bar" id="appealBadgeBar" style="display:none;"><div class="ab-chip ab-pending" id="abPending" onclick="qcOpenAppealInbox('pending')" title="待审核：待处理的申诉"><span class="ab-dot"></span><span>待审核</span><span class="ab-num" id="abNumPending">0</span></div><div class="ab-chip ab-passed" id="abPassed" onclick="qcOpenAppealInbox('passed')" title="申诉通过：点击查看结果"><span class="ab-dot"></span><span>申诉通过</span><span class="ab-num" id="abNumPassed">0</span></div><div class="ab-chip ab-rejected" id="abRejected" onclick="qcOpenAppealInbox('rejected')" title="申诉被拒：点击查看结果"><span class="ab-dot"></span><span>申诉被拒</span><span class="ab-num" id="abNumRejected">0</span></div></div>
+      <div class="appeal-badge-bar" id="appealBadgeBar" style="display:none;"><div class="ab-chip ab-pending" id="abPending" onclick="qcOpenAppealInbox('pending')" title="待审核：待处理的申诉"><span class="ab-dot"></span><span>待审核</span><span class="ab-num" id="abNumPending">0</span></div><div class="ab-chip ab-passed" id="abPassed" onclick="qcOpenAppealInbox('passed')" title="申诉通过：点击查看结果，看过数字即清除"><span class="ab-dot"></span><span>申诉通过</span><span class="ab-num" id="abNumPassed">0</span></div><div class="ab-chip ab-rejected" id="abRejected" onclick="qcOpenAppealInbox('rejected')" title="申诉被拒：点击查看结果，看过数字即清除"><span class="ab-dot"></span><span>申诉被拒</span><span class="ab-num" id="abNumRejected">0</span></div></div>
       <!-- 20261130al) 重置/刷新按钮放回搜索栏行尾常驻区（在 filter-line 滚动区外，窄屏不会被挤出看不见） -->
       <div class="filter-ops" id="detailFilterOps">
         <button type="button" class="btn btn-outline btn-sm" onclick="resetAllDetailFilters()" title="清空质检明细页全部筛选条件，表格恢复未筛选原始全部数据">重置</button>
@@ -1759,7 +1760,7 @@ table.qc-basic-info-table td { padding:2px 10px !important; line-height:1.2 !imp
 .qc-export-opt:hover { background:var(--gray-50); }
 .qc-export-opt input { margin-top:3px; }
 </style>
-<script src="app20261210a.js?v=20261210a"></script><script src="app20261217a.js?v=20261217a"></script><script src="app20261229a.js?v=20261229a"></script>
+<script src="app20261210a.js?v=20261210a"></script><script src="app20261217a.js?v=20261217a"></script>
 <script>
 /* ===== 20261127 UI 增量覆盖（小文件，避免大文件网页提交失败） =====
  * 在主 app20261117h.js 之后加载，覆盖本轮改动的函数。
@@ -2413,53 +2414,7 @@ qcDetailAppealRender = function(index) {
   if (html.indexOf(oldOn) >= 0) { panel.innerHTML = html.split(oldOn).join(newOn); }
 };
 
-/* 【20261230a】申诉审核专用串行即时写云端队列：
-   保持「即时写云端、绕过9点闸门、多设备立刻一致」，同时串行化，避免连续快速审核多条时并发写冲突。 */
-var __zcImmediateWriteQueue = Promise.resolve();
-function zcQueueImmediateCloudSave() {
-  var p = __zcImmediateWriteQueue.then(function() {
-    return (typeof zcImmediateCloudSave === 'function') ? zcImmediateCloudSave() : zcQueueCloudWrite();
-  });
-  __zcImmediateWriteQueue = p.catch(function() {});
-  return p;
-}
-
-/* 【20261230b/d】审核/提交申诉后重型视图刷新防抖：明细表/看板重绘(~474ms) + 分享链接整包序列化(~234ms)
-   延后合并执行；弹窗打开期间背后的明细表/看板/URL快照用户根本看不见，直接挂起不刷，
-   避免滚动弹窗或连续提交时撞上主线程冻结，关弹窗时立刻补刷一次。 */
-var __qcHeavyTimer = null;
-var __qcHeavyPending = false;
-function qcAnyDetailModalOpen() {
-  var rm = document.getElementById('recordModal'), am = document.getElementById('appealModal');
-  return !!((rm && rm.classList.contains('show')) || (am && am.classList.contains('show')));
-}
-function qcFlushHeavyRefresh() {
-  if (__qcHeavyTimer) { clearTimeout(__qcHeavyTimer); __qcHeavyTimer = null; }
-  if (qcAnyDetailModalOpen()) { __qcHeavyPending = true; return; }  // 弹窗开着：挂起，关弹窗补刷
-  __qcHeavyPending = false;
-  try { zcAutoRefreshLocalViews(); } catch (e) {}
-  try { saveDataToUrl(); } catch (e) {}
-}
-function qcDeferHeavyRefresh() {
-  if (__qcHeavyTimer) clearTimeout(__qcHeavyTimer);
-  __qcHeavyTimer = setTimeout(qcFlushHeavyRefresh, 350);
-}
-(function () {
-  function _wrapClose(name) {
-    var _orig = window[name];
-    if (typeof _orig === 'function') {
-      window[name] = function () {
-        var ret = _orig.apply(this, arguments);
-        if (__qcHeavyPending || __qcHeavyTimer) qcFlushHeavyRefresh();
-        return ret;
-      };
-    }
-  }
-  _wrapClose('closeRecordModal');
-  _wrapClose('closeAppealModal');
-})();
-
-/* 完整重定义 decide：支持自定义理由 + 提交中提示 + 后台同步不关弹窗（20261230a） */
+/* 完整重定义 decide：支持自定义理由 + 提交中提示 + 结束后自动关闭弹窗 */
 qcDetailAppealDecide = function(index, action, syncKb, customReason) {
   if (!AUTH || AUTH.role !== 'admin') { showToast('只有管理员可以同意或拒绝申诉', 'error'); return; }
   var r = results[index];
@@ -2486,119 +2441,20 @@ qcDetailAppealDecide = function(index, action, syncKb, customReason) {
   if (action === 'approve' && syncKb && (r.appeal.status === '申诉通过' || r.appeal.status === '部分通过')) {
     try { addAppealReferenceKnowledge(r); } catch (e) {}
   }
-  /* 【20261230b】性能：审核时详情弹窗仍开着，背后的明细表/看板/URL快照用户看不到，
-     全表重绘约 200ms + 21MB 序列化约 140ms 会阻塞「同意/拒绝」点击响应。
-     改为延后到下一个空闲时机执行（关弹窗或 300ms 后），点击当场只做轻量更新：
-     申诉面板、申诉角标、审计日志都即时同步，保证结果不丢、多设备一致。 */
+  zcAutoRefreshLocalViews();
+  saveDataToUrl();
   try { qcAuditAppend(r, action); } catch (e) {}
-  try { qcRefreshAppealBadges(); } catch (e) {}
-  /* 【20261230a】后台运行：审核后不关闭详情弹窗，本地立即刷新申诉面板，
-     用户可直接点弹窗底部「上一条 / 下一条」连续审核；云端串行即时同步，不阻塞翻页。
-     口径（只写注释，界面不显示）：结果即时写云端保证多设备一致，成功/失败都只提示、不关弹窗。 */
-  try { qcDetailAppealRender(index); } catch (e) {}
-  // 延后重绘背后的明细表/看板与分享链接快照；连续审核时合并成一次，避免每条都冻结主线程
-  try { qcDeferHeavyRefresh(); } catch (e) {}
   showToast('审核结果已生效，正在后台同步…', 'info');
-  return zcQueueImmediateCloudSave().then(function() {
+  function _close(){ try { closeRecordModal(); } catch (e) {} }
+  // 【20261202f】审核即时写云端，所有设备立刻看到一致状态
+  return (typeof zcImmediateCloudSave === 'function' ? zcImmediateCloudSave() : zcQueueCloudWrite()).then(function() {
     showToast(action === 'approve' ? ('已同意申诉：总分 ' + beforeTotal + ' → ' + r.totalScore + '（' + r.grade + '）') : ('已拒绝申诉：' + reason), 'success');
+    _close();
+    qcDetailAppealRender(index);
   }).catch(function(err) {
-    showToast((err && err.message) || '后台同步失败，本地审核结果已保留', 'error');
+    showToast((err && err.message) || '申诉处理失败，请重试', 'error');
+    _close();
   });
-};
-
-/* 【20261230d】覆盖 saveAppeal：提交/复核申诉后重型重绘延后到关弹窗，点击不冻结；其余逻辑与主脚本逐字一致 */
-saveAppeal = function(index, action) {
-  var r = results[index];
-  if (!r) return;
-  normalizeResultAppeal(r);
-  if (action === 'submit' && r.appeal.status !== '无申诉') { showToast('该质检已提交过申诉，不能重复提交', 'error'); return; }
-  if (action !== 'submit') {
-    if (!requireAppealReviewer(r)) return;
-    if (r.appeal.status !== '待审核') { showToast('只有「待审核」状态可以复核打分', 'error'); return; }
-  }
-  var reason = String((document.getElementById(action === 'submit' ? 'appealReason' : 'appealReviewReason') || {}).value || '').trim();
-  if (!reason) { showToast(action === 'submit' ? '请填写申诉理由' : '请填写复核说明', 'error'); return; }
-  var filesEl = document.getElementById(action === 'submit' ? 'appealFiles' : 'appealReviewFiles');
-  var files = filesEl ? filesEl.files : [];
-  var selectedModules = action === 'submit' ? getCheckedValues('appealModuleList', 'appealModules') : getCheckedValues('appealReviewModuleList', 'appealReviewModules');
-  if (!selectedModules.length) { showToast('请至少选择一个模块', 'error'); return; }
-  // 【2026-11-23 业务规则①】申诉被拒：不达标邮件不允许改成达标分数——提前拦截，不再等保存后弹窗报错。
-  // 组长需把分数改回不达标，或改选「申诉通过」后重新打分（通过不限制分数，允许多项不达标/部分达标/全部达标）。
-  if (action === 'reject') {
-    var _rvBox = document.getElementById('appealReviewModuleList');
-    var _rvInputs = _rvBox ? _rvBox.querySelectorAll('.appeal-score-input') : [];
-    var _badDims = [];
-    for (var _vi = 0; _vi < _rvInputs.length; _vi++) {
-      var _dimV = _rvInputs[_vi].getAttribute('data-dim');
-      var _valV = Number(_rvInputs[_vi].value); if (isNaN(_valV)) _valV = 0;
-      var _gV = qcDimGradeForScore(_dimV, _valV);
-      if (_gV === '达标' || _gV === '优秀') _badDims.push(_dimV + '（' + _valV + ' 分 / ' + _gV + '）');
-    }
-    if (_badDims.length) {
-      showToast('申诉被拒时，分数应保持不达标：' + _badDims.join('、') + '。请把这些模块改回不达标分数，或选择「申诉通过」后重新打分', 'error');
-      return;
-    }
-  }
-  var scoreMap = action === 'submit' ? {} : qcAppealCollectScores();
-  var beforeTotal = Number(r.totalScore);
-  if (isNaN(beforeTotal)) beforeTotal = 0;
-  var submitButton = document.getElementById(action === 'submit' ? 'appealSubmitButton' : (action === 'approve' ? 'appealApproveButton' : 'appealRejectButton'));
-  if (submitButton) submitButton.disabled = true;
-  return uploadAppealFiles(index, files).then(function(newFiles) {
-    if (action === 'submit') {
-      r.appeal.status = '待审核'; r.appeal.reason = reason; r.appeal.submittedAt = new Date().toISOString();
-      r.appeal.reviewReason = ''; r.appeal.reviewer = ''; r.appeal.reviewedAt = '';
-      r.appeal.modules = selectedModules; r.appeal.moduleDecisions = {}; r.appeal.moduleReviewReasons = {}; r.appeal.moduleScores = {};
-    } else {
-      var rv = qcGetReviewer();
-      r.appeal.reviewer = rv ? (rv.name + '（' + rv.group + '组长）') : '管理员';
-      r.appeal.reviewedAt = new Date().toISOString();
-      r.appeal.reviewReason = reason;
-      r.appeal.modules = r.appeal.modules.length ? r.appeal.modules : selectedModules;
-      r.appeal.moduleScores = r.appeal.moduleScores || {};
-      for (var si = 0; si < selectedModules.length; si++) {
-        var dim = selectedModules[si];
-        var orig = Number(r.scores && r.scores[dim]);
-        if (isNaN(orig)) orig = 0;
-        var val = Number(scoreMap[dim]);
-        if (isNaN(val)) val = orig;
-        if (action === 'approve') {
-          r.appeal.moduleScores[dim] = Math.round(val);
-          // 【20261202h】同意即通过：不再用「分数是否变化」判定维度，避免组长复核填同分时误判被拒
-          r.appeal.moduleDecisions[dim] = '通过';
-        } else {
-          r.appeal.moduleDecisions[dim] = '被拒';
-        }
-        r.appeal.moduleReviewReasons[dim] = reason;
-      }
-      updateAppealStatusFromModules(r);
-      applyAppealApprovedGrade(r);
-      // 【20261202h/i】同意申诉：清除 AI 判分结论 + 被改判维度旧理由
-      if (action === 'approve') qcClearAiConclusionForAppeal(r, getAppealApprovedModules(r));
-      // 以「重算后总分是否变化」作为申诉通过/被拒的最终依据
-      // 【20261202f】同 qcDetailAppealDecide：按动作判定，避免二次审核误判；拒绝不改分。
-      r.appeal.status = (action === 'approve') ? '申诉通过' : '申诉被拒';
-      if (action === 'approve' && document.getElementById('appealAddToKnowledge') && document.getElementById('appealAddToKnowledge').checked && (r.appeal.status === '申诉通过' || r.appeal.status === '部分通过')) addAppealReferenceKnowledge(r);
-    }
-    r.appeal.attachments = (r.appeal.attachments || []).concat(newFiles);
-    /* 【20261230d】性能：提交/复核申诉时弹窗仍开着，背后明细表/看板/分享链接快照看不见，
-       同步全表重绘(~270ms)+看板(~205ms)+URL序列化(~234ms) 合计约 700ms 会冻结点击与滚动。
-       改为：即时刷新申诉角标（结果不丢），重型重绘走 qcDeferHeavyRefresh() 挂起到关弹窗补刷；
-       审计日志与即时云同步仍照常，多设备一致，判分口径不变。 */
-    try { qcRefreshAppealBadges(); } catch (e) {}
-    closeAppealModal();
-    try { qcDeferHeavyRefresh(); } catch (e) {}
-    // 追加式审计日志：这次申诉/审核动作独立写入云端，永不覆盖，供任何设备事后恢复
-    try { qcAuditAppend(r, action); } catch (e) {}
-    // 【20261202f】申诉/审核即时写云端（绕过 9 点批量闸门），让所有设备立刻看到一致状态
-    return (typeof zcImmediateCloudSave === 'function' ? zcImmediateCloudSave() : cloudSaveState());
-  }).then(function() {
-    if (action === 'submit') { showToast('申诉已提交，状态为待审核', 'success'); return; }
-    if (action === 'reject') { showToast('已按原分驳回申诉，总分保持不变', 'success'); return; }
-    showToast('复核分数已生效：总分 ' + beforeTotal + ' → ' + r.totalScore + '（' + r.grade + '），看板已同步', 'success');
-  }).catch(function(err) {
-    showToast((err && err.message) || '申诉保存失败，请重试', 'error');
-  }).finally(function() { if (submitButton) submitButton.disabled = false; });
 };
 
 /* ---------- 3) 管理员编辑维度等级 / 综合判定结论 ---------- */
@@ -3476,22 +3332,13 @@ function zcApplyExternalAi(index) {
                  : qcAiBuildResultFromContent(r, txt, '外部AI粘贴（DeepSeek/豆包）');
   } catch (e) {
     var em = String((e && e.message) || e);
-    /* 20261230c】解析失败提示按实际粘贴内容分流，不再一律归咎「贴错来源」：
-       点「复制本单资料」时 AI 回复过长被截断、漏贴打分行、JSON 格式损坏同样会触发本报错。
-       仅调整提示文案，判分口径与解析逻辑不变。 */
-    var _raw = String((ta && ta.value) || '');
-    var _hasKey = _raw.indexOf('QC_SCORES_JSON') >= 0;
-    var _json = (typeof qcAiExtractJsonObj === 'function') ? qcAiExtractJsonObj(_raw) : null;
-    var _tip;
-    if (_hasKey && !_json) {
-      _tip = '。检测到 QC_SCORES_JSON 但 JSON 不完整，多半是 AI 回复过长被截断或复制漏了尾部；请让 AI 重新完整输出那一行 JSON 后整段贴回。';
-    } else if (!_hasKey) {
-      _tip = '。整段回复里没找到 QC_SCORES_JSON 打分行：若贴的是「📋 复制回邮数据」生成的逐封中文对照（本身不含打分），请改用「📋 复制本单资料」生成的回复；若已是「复制本单资料」，则多半是 AI 回复被截断或漏贴了打分行，请让 AI 按提示词完整输出后整段重贴。';
-    } else {
-      _tip = '。请检查 QC_SCORES_JSON 那一行 JSON 是否完整（花括号闭合、无多余文字）后重贴。';
-    }
-    showToast('解析失败：' + em, 'error');
-    zcExtAiStatus('解析失败：' + em + _tip, '#b91c1c');
+    /* 20261130ak】「复制回邮数据」的提示词只让 AI 输出逐封中文对照，不含打分 JSON；
+       把它贴回「应用 AI 结果」必然解析失败。这里给出准确指引，判分口径不变。 */
+    var _scoreFail = /QC_SCORES_JSON|有效分数/.test(em);
+    showToast('解析失败：' + em + (_scoreFail ? '（打分请改用「复制本单资料」生成的回复）' : ''), 'error');
+    zcExtAiStatus('解析失败：' + em + (_scoreFail
+      ? '。若贴的是「📋 复制回邮数据」生成的回邮优化对照，那段提示只让 AI 输出逐封中文对照、不含 QC_SCORES_JSON 打分；要打分请用「📋 复制本单资料」生成的回复再贴回。'
+      : '。请确认回复里有 QC_SCORES_JSON 那段 JSON。'), '#b91c1c');
     return;
   }
   /* 20261129m) 只解析暂存：不改主数据、不重绘明细/看板、不写 URL、不上传云端。
@@ -5234,76 +5081,6 @@ if (typeof window._qcAiBulkCheckpoint === 'function') {
   };
 })();
 </script>
-<!-- ===== 20261230e 打字 / 提交申诉不卡：交互期间挂起本地重型序列化，空闲合并补做 =====
- * 根因（5654 条 / 20MB 实测，CDP 长任务 + CPU 采样证实）：
- *   打字或提交申诉时，后台 qcSnapSave（每日本机快照：qcSnapBuildJson 129ms + 压缩写盘合计 ~324ms）
- *   与 saveDataToUrl（微任务里 JSON.stringify 全量 20MB ~156ms）抢占主线程，产生 100~324ms 长任务，
- *   表现为「打字反应慢 / 掉字」「提交申诉后卡」；关弹窗时 qcFlushHeavyRefresh 同步全表重绘 ~424ms
- *   也会冻结点击与滚动。
- * 修法：① 弹窗打开或焦点在输入框时挂起 qcSnapSave / saveDataToUrl / 全表重绘，空闲后合并补做一次；
- *   ② qcFlushHeavyRefresh 让出当前交互帧并入空闲队列，点击与打字全程不冻结。
- * 口径（界面不显示）：只改本地重型任务的「执行时机」，不改判分 / 申诉状态 / 云端写入次数；
- *   每日本机快照仍一天一次、URL 分享快照仍取最后一次、云写仍即时且按内容去重 → 不增加出口流量。
- -->
-<script>
-(function () {
-  var __lastKeyAt = 0;
-  try {
-    document.addEventListener('keydown', function () { __lastKeyAt = Date.now(); }, true);
-    document.addEventListener('input', function () { __lastKeyAt = Date.now(); }, true);
-  } catch (e) {}
-  function qcTypingActive() {
-    var a = document.activeElement;
-    if (a && (a.tagName === 'TEXTAREA' || a.tagName === 'INPUT' || a.isContentEditable)) return true;
-    // 弹窗关闭后焦点会回 body，用真实按键时间兜底，避免打字被空闲刷新撞上
-    return (Date.now() - __lastKeyAt) < 600;
-  }
-  function qcInteractBusy() {
-    try { if (typeof qcAnyDetailModalOpen === 'function' && qcAnyDetailModalOpen()) return true; } catch (e) {}
-    return qcTypingActive();
-  }
-  var __origSnapSave = window.qcSnapSave;
-  var __origSaveUrl = window.saveDataToUrl;
-  var __snapPending = false, __urlPending = false, __heavyPending = false, __idleTimer = null;
-  if (typeof __origSnapSave === 'function') {
-    window.qcSnapSave = function (force) {
-      if (!force && qcInteractBusy()) { __snapPending = true; return Promise.resolve('deferred'); }
-      __snapPending = false;
-      return __origSnapSave.apply(this, arguments);
-    };
-  }
-  if (typeof __origSaveUrl === 'function') {
-    window.saveDataToUrl = function () {
-      if (qcInteractBusy()) { __urlPending = true; return; }
-      __urlPending = false;
-      return __origSaveUrl.apply(this, arguments);
-    };
-  }
-  function qcFlushIdle() {
-    __idleTimer = null;
-    if (qcInteractBusy()) { qcScheduleIdle(); return; }
-    if (__heavyPending) { __heavyPending = false; try { zcAutoRefreshLocalViews(); } catch (e) {} }
-    if (__urlPending) { __urlPending = false; try { __origSaveUrl(); } catch (e) {} }
-    if (__snapPending) { __snapPending = false; try { __origSnapSave(false); } catch (e) {} }
-  }
-  function qcScheduleIdle() {
-    if (!__idleTimer) __idleTimer = setTimeout(qcFlushIdle, 400);
-  }
-  // 焦点离开输入框 / 弹窗关闭后，调度空闲补做一次（多次触发合并为一次，不增次数与流量）
-  document.addEventListener('focusout', function () { setTimeout(qcScheduleIdle, 0); }, true);
-  // 重型刷新并入空闲队列：关弹窗 / 提交点击先完成，交互期间的全表重绘也推迟到空闲，
-  // 避免提交后立刻打字 / 点下一条时撞上 ~418ms 重绘。
-  if (typeof qcFlushHeavyRefresh === 'function') {
-    qcFlushHeavyRefresh = function () {
-      if (__qcHeavyTimer) { clearTimeout(__qcHeavyTimer); __qcHeavyTimer = null; }
-      if (typeof qcAnyDetailModalOpen === 'function' && qcAnyDetailModalOpen()) { __qcHeavyPending = true; return; }
-      __qcHeavyPending = false;
-      __heavyPending = true;
-      qcScheduleIdle();
-    };
-  }
-})();
-</script>
 </html>
 <script>
 /* 20261201e: pending-AI rows hidden as non-assessed because reply text was not uploaded with the new batch. Let pending rows pass so detail table shows them and AI can grade. No data change, no fake pct. */
@@ -6061,191 +5838,44 @@ window.qcEnsureDetailLoaded = function qcEnsureDetailLoaded(r, cb) {
   };
 })();
 </script>
-
-
-<!-- ===== 20261230f 等待期显示「提交中…」，后台成功后再显示最终状态 + 防重复 =====
- * 用户诉求：已提交/已审核、只是等后台任务处理时，状态先显示「提交中」，
- *   等成功后再变成最终状态；避免「看不见变化又反复点、二次处理」。
- * 做法：点击瞬间给该单上内存锁 r._qcPending（不改真实 r.appeal.status 口径），
- *   在状态读取层(getAppealStatus/appealStatusClass/qcDetailAppealRender)统一呈现「提交中…」，
- *   并即时定点刷该行；后台云写成功/失败后清锁，再刷成真实最终状态 + 刷角标。
- *   期间再次点击直接拦截，杜绝二次提交/二次审核。纯显示层 + 内存锁，
- *   不改判分口径、不增云端请求 / 出口流量。
+<!-- ===== 20261230 平台禁忌敏感词误伤修复：法语的「mise à jour」= 更新，不是评价操纵词 =====
+ * 根因：敏感词库（知识库导出的 xlsx）里把法语「mise à jour」列进了平台禁忌词；
+ *      而法语客服回邮里「une mise à jour importante concernant votre commande」（关于订单的重要更新）极常见，
+ *      被 checkProhibition/findSensitiveWordHits 当成「评价操纵语境」→ 整单红线 0 分；
+ *      且外部 AI（豆包/DeepSeek）应用时 zcApplyExternalAi 会先跑本地红线硬检测，命中后直接覆盖外部结论 → 一直不达标。
+ * 修法：敏感词构建时剔除「mise à jour」（含重音/空格变体），每轮词库刷新重新过滤，其余词与规则不动。
  -->
 <script>
 (function () {
-  var __locks = Object.create(null);
-  function rkey(r) { return [r && r.account || '', r && r.agent || '', r && r.order || ''].join('||'); }
-  function isPending(r) { return !!(r && r._qcPending); }
-  function pendingBadge() { return '<span class="appeal-badge appeal-pending">提交中…</span>'; }
-
-  // 状态读取层：等待期一律返回「提交中…」，任何重绘都不会提前露出最终态
-  var __origGetStatus = window.getAppealStatus;
-  if (typeof __origGetStatus === 'function') {
-    window.getAppealStatus = function (r) { return isPending(r) ? '提交中…' : __origGetStatus.apply(this, arguments); };
+  function zcNormSensitiveWord(w) {
+    try {
+      return String(w == null ? '' : w).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
+    } catch (e) {
+      return String(w == null ? '' : w).replace(/\s+/g, ' ').trim().toLowerCase();
+    }
   }
-  var __origCls = window.appealStatusClass;
-  if (typeof __origCls === 'function') {
-    window.appealStatusClass = function (st) { return st === '提交中…' ? 'appeal-pending' : __origCls.apply(this, arguments); };
-  }
-  // 弹窗内「状态：」徽章：等待期显示「提交中…」
-  var __origRender = window.qcDetailAppealRender;
-  if (typeof __origRender === 'function') {
-    window.qcDetailAppealRender = function (index) {
-      var ret = __origRender.apply(this, arguments);
-      var r = results[index];
-      var panel = document.getElementById('detailAppealPanel');
-      if (isPending(r) && panel) {
-        var st = (r.appeal && r.appeal.status) || '无申诉';
-        panel.innerHTML = panel.innerHTML.split(appealStatusBadge(st)).join(pendingBadge());
+  var ZC_SENSITIVE_IGNORE = { 'mise a jour': 1 };
+  function zcFilterSensitiveWords() {
+    try {
+      if (!Array.isArray(window.sensitiveWordList)) return;
+      var arr = window.sensitiveWordList;
+      var next = [];
+      for (var i = 0; i < arr.length; i++) {
+        var entry = arr[i];
+        var key = zcNormSensitiveWord(entry && entry.w);
+        if (ZC_SENSITIVE_IGNORE[key]) continue;
+        next.push(entry);
       }
-      return ret;
+      if (next.length !== arr.length) window.sensitiveWordList = next;
+    } catch (e) {}
+  }
+  var origBuild = window.buildSensitiveRegex;
+  if (typeof origBuild === 'function') {
+    window.buildSensitiveRegex = function () {
+      zcFilterSensitiveWords();
+      return origBuild.apply(this, arguments);
     };
+    try { zcFilterSensitiveWords(); origBuild(); } catch (e) {}
   }
-  function setCell(index) {
-    var tbl = document.getElementById('detailTable');
-    if (!tbl || index == null) return;
-    var cds = tbl.querySelectorAll('tbody tr td .clickable[onclick]');
-    for (var i = 0; i < cds.length; i++) {
-      if (cds[i].getAttribute('onclick') === 'showDetail(' + index + ')') {
-        var prev = cds[i].parentNode && cds[i].parentNode.previousElementSibling;
-        if (prev) prev.innerHTML = (function () {
-          var st = getAppealStatus(results[index]);
-          return '<span class="appeal-badge ' + appealStatusClass(st) + '">' + escHtml(st) + '</span>';
-        })();
-        return;
-      }
-    }
-  }
-  function withPending(name) {
-    var orig = window[name];
-    if (typeof orig !== 'function') return;
-    window[name] = function (index) {
-      var r = results[index];
-      if (!r) return orig.apply(this, arguments);
-      var k = rkey(r);
-      if (isPending(r) || __locks[k]) { try { showToast('正在提交中，请稍候…', 'info'); } catch (e) {} return; }
-      __locks[k] = true;
-      r._qcPending = true;
-      try { setCell(index); } catch (e) {}
-      try { if (window.__zcCurrentDetailIndex === index) qcDetailAppealRender(index); } catch (e) {}
-      var done = function () {
-        delete __locks[k];
-        r._qcPending = false;
-        try { setCell(index); } catch (e) {}
-        try { if (window.__zcCurrentDetailIndex === index) qcDetailAppealRender(index); } catch (e) {}
-        try { qcRefreshAppealBadges(); } catch (e) {}
-      };
-      var ret;
-      try { ret = orig.apply(this, arguments); }
-      catch (e) { done(); throw e; }
-      if (ret && typeof ret.then === 'function') {
-        return ret.then(function (v) { done(); return v; }, function (e) { done(); throw e; });
-      }
-      done();
-      return ret;
-    };
-  }
-  withPending('saveAppeal');
-  withPending('qcDetailAppealDecide');
-})();
-</script>
-
-<!-- ===== 20261230g 申诉被拒角标：累计被拒总数（非未读数） =====
- * 用户诉求：申诉被拒显示累计总数，不是未读数。
- * 口径（界面不显示）：rejected 统计登录人可见范围内全部「申诉被拒」记录，不受已读清除影响；
- *   pending（实时待办）、passed（未读结果）口径保持不变。
- * 顶栏黄色角标与消息中心 tab 共用 qcAppealCounts，一处覆盖两处一致；不改判分口径、不增云端请求/流量。
- -->
-<script>
-(function () {
-  var __origCounts = window.qcAppealCounts;
-  if (typeof __origCounts !== 'function') return;
-  window.qcAppealCounts = function () {
-    var c = __origCounts.apply(this, arguments);
-    if (typeof results === 'undefined' || !results) return c;
-    var rej = 0;
-    for (var i = 0; i < results.length; i++) {
-      var r = results[i];
-      if (!r || (typeof qcAppealInScope === 'function' && !qcAppealInScope(r))) continue;
-      var st = (typeof qcAppealStatus === 'function') ? qcAppealStatus(r) : ((r.appeal && r.appeal.status) || '无申诉');
-      if (typeof qcAppealBucket === 'function' && qcAppealBucket(st) === 'rejected') rej++;
-    }
-    c.rejected = rej;
-    return c;
-  };
-  try { if (typeof qcRefreshAppealBadges === 'function') qcRefreshAppealBadges(); } catch (e) {}
-})();
-</script>
-
-<!-- ===== 20261230h 三项角标全部累计 + 连续审核/提交自动限流合并 =====
- * 用户诉求①：「申诉通过、待审核也是累计的，不是未读的」→ 三项角标统一按状态累计总数，
- *   不受已读清除影响；提交中期间该条暂不计入任何桶（成功后再变最终态，与 20261230f 一致）。
- * 用户诉求②：「太快就自动限流，先放到提交中，然后慢慢或者一次性全部提交」→
- *   云写加最小间隔节流(GAP=4s)：短时间内的连续审核/提交合并成一次整包写，期间保持「提交中…」，
- *   一次提交全部变更；偶发 statement timeout(57014) 自动重试 2 次，减少红字报错与出口流量。
- *   20261230i 补：管理员点「确认保存并应用结论」走 zcQueueCloudWrite()，原未纳入限流合并与重试，
- *   整包写撞 57014 会直接弹红字导致 AI 应用失败；一并接入同一合并器。
- * 口径（界面不显示）：不改判分、不改申诉状态、审计 qcAuditAppend 仍每条独立写、不增云端请求总量（反而更少）。
- -->
-<script>
-(function () {
-  // ① 三项角标统一累计
-  window.qcAppealCounts = function () {
-    var c = { pending: 0, passed: 0, rejected: 0 };
-    if (typeof AUTH === 'undefined' || !AUTH || typeof results === 'undefined' || !results) return c;
-    for (var i = 0; i < results.length; i++) {
-      var r = results[i];
-      if (!r || (typeof qcAppealInScope === 'function' && !qcAppealInScope(r))) continue;
-      var st = (typeof qcAppealStatus === 'function') ? qcAppealStatus(r)
-             : ((r.appeal && r.appeal.status) || '无申诉');
-      var b = (typeof qcAppealBucket === 'function') ? qcAppealBucket(st) : '';
-      if (b) c[b]++;
-    }
-    return c;
-  };
-  try { if (typeof qcRefreshAppealBadges === 'function') qcRefreshAppealBadges(); } catch (e) {}
-
-  // ② 云写限流合并：最短间隔 4s，期间多次审核/提交合并成一次整包写 + 超时自动重试
-  var __origImmediate = window.zcImmediateCloudSave;
-  var GAP = 4000, RETRIES = 2;
-  var __waiters = [], __timer = null, __lastWriteAt = 0, __chain = Promise.resolve();
-  function __writeWithRetry(tries) {
-    var p = __origImmediate ? __origImmediate.apply(window, arguments)
-          : (typeof cloudSaveState === 'function' ? cloudSaveState() : Promise.resolve());
-    return Promise.resolve(p).catch(function (e) {
-      var msg = String((e && (e.message || e.details || e.hint)) || '');
-      if (tries > 0 && /timeout|57014|canceling statement/i.test(msg)) {
-        return new Promise(function (r) { setTimeout(r, 1000); })
-          .then(function () { return __writeWithRetry(tries - 1); });
-      }
-      throw e;
-    });
-  }
-  function __flush() {
-    __timer = null;
-    __chain = __chain.catch(function () {}).then(function () {
-      var ws = __waiters; __waiters = [];
-      if (!ws.length) return;
-      __lastWriteAt = Date.now();
-      return __writeWithRetry(RETRIES).then(
-        function (v) { ws.forEach(function (w) { w.resolve(v); }); },
-        function (e) { ws.forEach(function (w) { w.reject(e); }); }
-      );
-    });
-    return __chain;
-  }
-  function __enqueue() {
-    return new Promise(function (resolve, reject) {
-      __waiters.push({ resolve: resolve, reject: reject });
-      if (!__timer) {
-        var wait = Math.max(0, GAP - (Date.now() - __lastWriteAt));
-        __timer = setTimeout(__flush, wait);
-      }
-    });
-  }
-  window.zcImmediateCloudSave = __enqueue;
-  window.zcQueueImmediateCloudSave = __enqueue;
-  window.zcQueueCloudWrite = __enqueue;
 })();
 </script>
