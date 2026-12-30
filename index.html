@@ -2413,7 +2413,18 @@ qcDetailAppealRender = function(index) {
   if (html.indexOf(oldOn) >= 0) { panel.innerHTML = html.split(oldOn).join(newOn); }
 };
 
-/* 完整重定义 decide：支持自定义理由 + 提交中提示 + 结束后自动关闭弹窗 */
+/* 【20261230a】申诉审核专用串行即时写云端队列：
+   保持「即时写云端、绕过9点闸门、多设备立刻一致」，同时串行化，避免连续快速审核多条时并发写冲突。 */
+var __zcImmediateWriteQueue = Promise.resolve();
+function zcQueueImmediateCloudSave() {
+  var p = __zcImmediateWriteQueue.then(function() {
+    return (typeof zcImmediateCloudSave === 'function') ? zcImmediateCloudSave() : zcQueueCloudWrite();
+  });
+  __zcImmediateWriteQueue = p.catch(function() {});
+  return p;
+}
+
+/* 完整重定义 decide：支持自定义理由 + 提交中提示 + 后台同步不关弹窗（20261230a） */
 qcDetailAppealDecide = function(index, action, syncKb, customReason) {
   if (!AUTH || AUTH.role !== 'admin') { showToast('只有管理员可以同意或拒绝申诉', 'error'); return; }
   var r = results[index];
@@ -2443,16 +2454,15 @@ qcDetailAppealDecide = function(index, action, syncKb, customReason) {
   zcAutoRefreshLocalViews();
   saveDataToUrl();
   try { qcAuditAppend(r, action); } catch (e) {}
+  /* 【20261230a】后台运行：审核后不关闭详情弹窗，本地立即刷新申诉面板，
+     用户可直接点弹窗底部「上一条 / 下一条」连续审核；云端串行即时同步，不阻塞翻页。
+     口径（只写注释，界面不显示）：结果即时写云端保证多设备一致，成功/失败都只提示、不关弹窗。 */
+  try { qcDetailAppealRender(index); } catch (e) {}
   showToast('审核结果已生效，正在后台同步…', 'info');
-  function _close(){ try { closeRecordModal(); } catch (e) {} }
-  // 【20261202f】审核即时写云端，所有设备立刻看到一致状态
-  return (typeof zcImmediateCloudSave === 'function' ? zcImmediateCloudSave() : zcQueueCloudWrite()).then(function() {
+  return zcQueueImmediateCloudSave().then(function() {
     showToast(action === 'approve' ? ('已同意申诉：总分 ' + beforeTotal + ' → ' + r.totalScore + '（' + r.grade + '）') : ('已拒绝申诉：' + reason), 'success');
-    _close();
-    qcDetailAppealRender(index);
   }).catch(function(err) {
-    showToast((err && err.message) || '申诉处理失败，请重试', 'error');
-    _close();
+    showToast((err && err.message) || '后台同步失败，本地审核结果已保留', 'error');
   });
 };
 
