@@ -116,3 +116,112 @@ refreshAllMultiSel();
     };
   }
 })();
+
+
+/* ===== 20261231a 审批弹窗补丁加载器：内联脚本执行完后再覆盖 ===== */
+(function(){
+  function _apply(){
+/* ===== 20261231a 审批弹窗：展示客服勾选的申诉模块 + 管理员可增删勾选 =====
+ * 加载位置：app20261210a.js、app20261217a.js 之后。
+ * 口径（只写注释、界面不显示）：
+ *   1) 点「同意」弹窗列出客服提交申诉时勾选的模块（标注「客服勾选」，默认选中），
+ *      并附上本单其余不达标模块供管理员增选；
+ *   2) 管理员可取消客服勾选的模块、也可加勾漏选的不达标模块；
+ *   3) 确认后按管理员最终勾选集合写入 r.appeal.modules 再调分——即只把最终勾选的
+ *      模块改到达标分，取消的模块维持原扣分，加勾的模块一并调到达标分；
+ *   4) 拒绝申诉不改分，仍沿用主脚本逻辑。
+ * 实现：重建 qcDetailAppealApproveAsk，包装 qcDetailAppealDecide 接收最终勾选集合，
+ *       其余（知识库同步、审计、云端保存、看板同步）全部沿用主脚本。
+ */
+(function () {
+  function dimStandardScore(dim) {
+    try { return Number(getStandardScore(dim, '达标')); } catch (e) { return NaN; }
+  }
+  // 弹窗候选模块 = 客服勾选的模块（置顶） + 本单其余不达标模块（供管理员增选）
+  function appealApproveCandidateModules(r) {
+    var cust = (r.appeal && Array.isArray(r.appeal.modules)) ? r.appeal.modules.slice() : getAppealModules(r);
+    var out = cust.slice();
+    var all = getAppealModules(r);
+    for (var i = 0; i < all.length; i++) {
+      var dim = all[i];
+      if (out.indexOf(dim) >= 0) continue;
+      var det = (r.details && r.details[dim]) || {};
+      var sc = r.scores ? r.scores[dim] : undefined;
+      var std = dimStandardScore(dim);
+      var isFail = det.grade === '不达标'
+        || (typeof sc === 'number' && sc >= 0 && !isNaN(std) && sc < std);
+      if (isFail) out.push(dim);
+    }
+    return out;
+  }
+
+  // 包装原审核落库函数：同意时先把管理员最终勾选写入 r.appeal.modules，再走原逻辑
+  // 注意 index.html 末尾内联脚本把第 4 参数用作 customReason，故最终勾选放在第 5 参数，前 4 个原样透传
+  if (typeof qcDetailAppealDecide === 'function') {
+    var _origDecide = qcDetailAppealDecide;
+    qcDetailAppealDecide = function (index, action, syncKb, customReason, finalModules) {
+      if (action === 'approve' && Array.isArray(finalModules) && finalModules.length) {
+        var r = results[index];
+        if (r) {
+          normalizeResultAppeal(r);
+          r.appeal.modules = finalModules.slice();
+          r.appeal.moduleDecisions = {};
+        }
+      }
+      return _origDecide.call(this, index, action, syncKb, customReason);
+    };
+  }
+
+  qcDetailAppealApproveAsk = function (index) {
+    if (!AUTH || AUTH.role !== 'admin') { showToast('只有管理员可以同意或拒绝申诉', 'error'); return; }
+    var r = results[index];
+    if (!r) return;
+    normalizeResultAppeal(r);
+    if (r.appeal.status !== '待审核') { showToast('只有「待审核」状态可以处理', 'error'); return; }
+    var cust = (r.appeal.modules && r.appeal.modules.length) ? r.appeal.modules : getAppealModules(r);
+    var cands = appealApproveCandidateModules(r);
+    var old = document.getElementById('qcAppealApproveDialog');
+    if (old && old.parentNode) old.parentNode.removeChild(old);
+    var dlg = document.createElement('div');
+    dlg.id = 'qcAppealApproveDialog';
+    dlg.style.cssText = 'display:none;position:fixed;inset:0;z-index:1500;background:rgba(0,0,0,.35);align-items:center;justify-content:center;';
+    var listHtml = '';
+    for (var i = 0; i < cands.length; i++) {
+      var dim = cands[i];
+      var isCust = cust.indexOf(dim) >= 0;
+      var det = (r.details && r.details[dim]) || {};
+      var cur = r.scores ? r.scores[dim] : undefined;
+      var curVal = (cur === undefined || cur === null || Number(cur) < 0 || isNaN(Number(cur))) ? '-' : Number(cur);
+      var max = getDimMax(dim) || 0;
+      listHtml += '<label style="display:flex;align-items:center;gap:8px;padding:7px 9px;border:1px solid #e2e8f0;border-radius:6px;background:#f8fafc;cursor:pointer;font-size:12px;color:#334155;">'
+        + '<input type="checkbox" name="qcAppealApproveModule" value="' + escHtml(dim) + '"' + (isCust ? ' checked' : '') + '>'
+        + '<b>' + escHtml(dim) + '</b>'
+        + (isCust ? '<span style="font-size:10px;color:#1d4ed8;background:#eff6ff;border:1px solid #bfdbfe;border-radius:4px;padding:1px 5px;">客服勾选</span>' : '<span style="font-size:10px;color:#64748b;background:#f1f5f9;border:1px solid #e2e8f0;border-radius:4px;padding:1px 5px;">管理员加选</span>')
+        + '<span style="margin-left:auto;color:#64748b;">' + curVal + ' / ' + max + ' 分 · ' + escHtml(det.grade || '-') + '</span>'
+        + '</label>';
+    }
+    dlg.innerHTML = '<div style="background:#fff;border-radius:10px;padding:20px 22px;width:470px;max-width:92vw;max-height:86vh;overflow:auto;box-shadow:0 16px 48px rgba(0,0,0,.25);font-size:13px;color:#334155;">'
+      + '<div style="font-size:15px;font-weight:700;color:#1e293b;margin-bottom:8px;">同意申诉</div>'
+      + '<div style="font-size:12px;color:#64748b;line-height:1.6;margin-bottom:10px;">客服勾选的申诉模块已默认选中，可增删；确认后仅将勾选模块改为「达标」，总分同步重算。</div>'
+      + '<div id="qcAppealApproveModuleList" style="display:flex;flex-direction:column;gap:6px;margin-bottom:12px;">' + (listHtml || '<div style="color:#94a3b8;font-size:12px;">暂无可调整模块</div>') + '</div>'
+      + '<label style="display:flex;align-items:center;gap:7px;margin-bottom:16px;cursor:pointer;"><input type="checkbox" id="qcAppealSyncKb" checked> 同时同步到质检知识库</label>'
+      + '<div style="display:flex;justify-content:flex-end;gap:8px;">'
+      + '<button class="btn btn-outline btn-sm" onclick="document.getElementById(\'qcAppealApproveDialog\').style.display=\'none\'">取消</button>'
+      + '<button class="btn btn-success btn-sm" id="qcAppealApproveOk">确认同意</button></div></div>';
+    document.body.appendChild(dlg);
+    var ok = document.getElementById('qcAppealApproveOk');
+    ok.onclick = function () {
+      var finalModules = getCheckedValues('qcAppealApproveModuleList', 'qcAppealApproveModule');
+      if (!finalModules.length) { showToast('请至少选择一个要改为达标的模块', 'error'); return; }
+      var syncKb = !!(document.getElementById('qcAppealSyncKb') && document.getElementById('qcAppealSyncKb').checked);
+      dlg.style.display = 'none';
+      qcDetailAppealDecide(index, 'approve', syncKb, undefined, finalModules);
+    };
+    dlg.style.display = 'flex';
+  };
+})();
+
+  }
+  if(document.readyState==="loading") document.addEventListener("DOMContentLoaded",_apply);
+  else _apply();
+})();
