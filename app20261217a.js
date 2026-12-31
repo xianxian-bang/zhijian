@@ -118,10 +118,10 @@ refreshAllMultiSel();
 })();
 
 
-/* ===== 20261231a 审批弹窗补丁加载器：内联脚本执行完后再覆盖 ===== */
+/* ===== 20261231a 审核/审批弹窗补丁加载器：内联脚本执行完后再覆盖 ===== */
 (function(){
   function _apply(){
-/* ===== 20261231a 审批弹窗：展示客服勾选的申诉模块 + 管理员可增删勾选 =====
+/* ===== 20261231a 审核 / 审批弹窗：不隐藏客服勾选的申诉模块 + 管理员可增删勾选 =====
  * 加载位置：app20261210a.js、app20261217a.js 之后。
  * 口径（只写注释、界面不显示）：
  *   1) 点「同意」弹窗列出客服提交申诉时勾选的模块（标注「客服勾选」，默认选中），
@@ -136,6 +136,16 @@ refreshAllMultiSel();
 (function () {
   function dimStandardScore(dim) {
     try { return Number(getStandardScore(dim, '达标')); } catch (e) { return NaN; }
+  }
+  // 客服提交申诉时勾选的模块文本（全部展示，不隐藏）
+  function custAppealModulesText(r) {
+    var a = (r && r.appeal) || {};
+    var mods = (Array.isArray(a.modules) && a.modules.length) ? a.modules : [];
+    return mods.length ? mods.join('、') : '未记录';
+  }
+  function custModulesBannerHtml(r) {
+    return '<div style="padding:7px 10px;margin-bottom:10px;background:#eff6ff;border:1px solid #bfdbfe;border-radius:6px;font-size:12px;color:#1e3a8a;">'
+      + '<b>客服勾选申诉的模块：</b>' + escHtml(custAppealModulesText(r)) + '</div>';
   }
   // 弹窗候选模块 = 客服勾选的模块（置顶） + 本单其余不达标模块（供管理员增选）
   function appealApproveCandidateModules(r) {
@@ -202,6 +212,7 @@ refreshAllMultiSel();
     }
     dlg.innerHTML = '<div style="background:#fff;border-radius:10px;padding:20px 22px;width:470px;max-width:92vw;max-height:86vh;overflow:auto;box-shadow:0 16px 48px rgba(0,0,0,.25);font-size:13px;color:#334155;">'
       + '<div style="font-size:15px;font-weight:700;color:#1e293b;margin-bottom:8px;">同意申诉</div>'
+      + custModulesBannerHtml(r)
       + '<div style="font-size:12px;color:#64748b;line-height:1.6;margin-bottom:10px;">客服勾选的申诉模块已默认选中，可增删；确认后仅将勾选模块改为「达标」，总分同步重算。</div>'
       + '<div id="qcAppealApproveModuleList" style="display:flex;flex-direction:column;gap:6px;margin-bottom:12px;">' + (listHtml || '<div style="color:#94a3b8;font-size:12px;">暂无可调整模块</div>') + '</div>'
       + '<label style="display:flex;align-items:center;gap:7px;margin-bottom:16px;cursor:pointer;"><input type="checkbox" id="qcAppealSyncKb" checked> 同时同步到质检知识库</label>'
@@ -219,6 +230,79 @@ refreshAllMultiSel();
     };
     dlg.style.display = 'flex';
   };
+
+  // 审核入口（appealModal 的组长复核打分面板）：列出客服勾选的申诉模块并标注，不隐藏
+  if (typeof renderAppealReviewModules === 'function') {
+    var _origRenderReview = renderAppealReviewModules;
+    renderAppealReviewModules = function (result) {
+      _origRenderReview.apply(this, arguments);
+      var box = document.getElementById('appealReviewModuleList');
+      if (!box || !result) return;
+      var cust = (result.appeal && Array.isArray(result.appeal.modules)) ? result.appeal.modules : [];
+      var banner = custModulesBannerHtml(result);
+      // 给每个审核模块标注是否客服勾选
+      var nodes = box.querySelectorAll('.appeal-module-head');
+      for (var ni = 0; ni < nodes.length; ni++) {
+        var label = nodes[ni];
+        var cb = label.querySelector('input[type="checkbox"]');
+        var dim = cb ? cb.value : '';
+        if (cust.indexOf(dim) >= 0 && !label.querySelector('.zc-cust-tag')) {
+          var tag = document.createElement('span');
+          tag.className = 'zc-cust-tag';
+          tag.style.cssText = 'font-size:10px;color:#1d4ed8;background:#eff6ff;border:1px solid #bfdbfe;border-radius:4px;padding:1px 5px;margin-left:6px;';
+          tag.textContent = '客服勾选';
+          var b = label.querySelector('b');
+          if (b && b.parentNode) b.parentNode.insertBefore(tag, b.nextSibling);
+          else label.appendChild(tag);
+        }
+      }
+      box.insertAdjacentHTML('afterbegin', banner);
+    };
+  }
+  // 审核面板文案：去掉「达标模块默认隐藏」，明确客服勾选模块全部列出
+  var _reviewLabel = document.querySelector('#appealReviewPanel label');
+  if (_reviewLabel && _reviewLabel.textContent.indexOf('达标模块默认隐藏') >= 0) {
+    _reviewLabel.textContent = '审核模块（客服勾选的申诉模块全部列出，不隐藏）';
+  }
+
+  // 拒绝申诉弹窗：也展示客服勾选的申诉模块，不隐藏
+  if (typeof zcAppealRejectAsk === 'function') {
+    var _origRejectAsk = zcAppealRejectAsk;
+    zcAppealRejectAsk = function (index) {
+      _origRejectAsk.apply(this, arguments);
+      var dlg = document.getElementById('zcAppealRejectDialog');
+      var r = results[index];
+      if (!dlg || !r) return;
+      var info = dlg.querySelector('.zc-reject-cust');
+      if (!info) {
+        info = document.createElement('div');
+        info.className = 'zc-reject-cust';
+        var ta = document.getElementById('zcAppealRejectReason');
+        if (ta && ta.parentNode) ta.parentNode.insertBefore(info, ta);
+      }
+      if (info) info.innerHTML = custModulesBannerHtml(r);
+    };
+  }
+
+  // 明细详情「申请记录」：补一行客服勾选的申诉模块，审批前即可见
+  if (typeof window.qcDetailAppealRender === 'function') {
+    var _origDetailRender = window.qcDetailAppealRender;
+    window.qcDetailAppealRender = function (index) {
+      _origDetailRender.apply(this, arguments);
+      var r = results[index];
+      var box = document.querySelector('#detailAppealPanel .zc-appeal-plain');
+      if (!box || !r || !r.appeal || r.appeal.status === '无申诉') return;
+      var row = box.querySelector('.zc-ap-custmods');
+      if (!row) {
+        row = document.createElement('div');
+        row.className = 'zc-ap zc-ap-custmods';
+        var statusRow = box.querySelector('.zc-ap-status');
+        if (statusRow && statusRow.parentNode) statusRow.parentNode.insertBefore(row, statusRow.nextSibling);
+        else box.appendChild(row);
+      }
+      row.innerHTML = '<b>客服勾选申诉的模块：</b>' + escHtml(custAppealModulesText(r));
+    };
+  }
 })();
 
   }
